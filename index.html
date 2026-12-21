@@ -245,6 +245,9 @@ dialog::backdrop{background:rgba(46,33,38,.38)}
 .head>.acts>.seg{flex:1}.head>.acts>.seg button{flex:1}
 .card[style*="padding: 0"]>.card-h{padding-left:18px!important;padding-right:18px!important}
 }
+.so-m{display:none}
+@media (max-width:760px){.so-m{display:inline}.so-d{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}}
+@media (min-width:761px) and (max-width:960px){.nav button{padding:9px 8px}.nav{gap:0}}
 </style>
 </head>
 <body>
@@ -412,6 +415,7 @@ const ICONES={
   inicio:"M3 11.5 12 4l9 7.5M5.5 10v10h13V10",mensal:"M4 5h16v15H4zM4 10h16M9 3v4M15 3v4",extrato:"M5 6h14M5 12h14M5 18h9",
   cartao:"M3 6h18v12H3zM3 10.5h18",anual:"M5 20V11M12 20V4M19 20v-6",
   cadastro:"M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5",sair:"M10 4H5v16h5M15 8l4 4-4 4M19 12H9",
+  invest:"M4 17l5-6 4 4 7-9M15 6h5v5",
   esq:"M15 5l-7 7 7 7",dir:"M9 5l7 7-7 7",fechar:"M6 6l12 12M18 6L6 18",baixo:"M6 9l6 6 6-6",
 };
 const Icone=({n,t=20,className})=><svg className={className} width={t} height={t} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={ICONES[n]}/></svg>;
@@ -771,14 +775,14 @@ function ListaLanc({itens,porDia,categorias,origem,onAbrir,onCat,cartao,vazio}){
 }
 
 // ── TAB EXTRATO ─────────────────────────────────────────────────────────────
-function TabExtrato({extrato,setExtrato,categorias,bancos,calcSaldoBanco,mesSel,ano,irPara,soSemCat}){
+function TabExtrato({extrato,setExtrato,categorias,bancos,calcSaldoBanco,mesSel,ano,irPara,soSemCat,catIni}){
   const{start,end}=getCiclo(mesSel,ano);
   const[showImp,setShowImp]=useState(false);
   const[showFil,setShowFil]=useState(false);
   const[busca,setBusca]=useState("");
   const[filterBanco,setFilterBanco]=useState("");
   const[verTodos,setVerTodos]=useState(!!soSemCat);
-  const[filterCat,setFilterCat]=useState(soSemCat?"__sem__":"");
+  const[filterCat,setFilterCat]=useState(soSemCat?"__sem__":catIni||"");
   const[ordem,setOrdem]=useState("data_desc");
   const[impBanco,setImpBanco]=useState("");
   const[msg,setMsg]=useState("");
@@ -854,6 +858,101 @@ function TabExtrato({extrato,setExtrato,categorias,bancos,calcSaldoBanco,mesSel,
       {msg[0]==="!"&&<div role="alert" className="msg bad">{msg.slice(1)}</div>}
     </Janela>}
     {edit&&<EditorLanc key={edit.item.id} item={edit.item} novo={edit.novo} categorias={categorias} bancos={bancos} onSave={salvar} onDelete={()=>{setExtrato(p=>p.filter(e=>e.id!==edit.item.id));setEdit(null);}} onClose={()=>setEdit(null)}/>}
+  </>);
+}
+
+// ── TAB INVESTIMENTOS — tudo vem dos lançamentos do extrato na categoria Investimento ──
+// Saída na categoria = aporte (soma). Entrada na categoria = resgate (diminui).
+// config = {catId, saldos:{[subcategoria ou "geral"]:{valor,data}}}; só entram no saldo os lançamentos a partir da data.
+const catInvest=(categorias,config)=>categorias.find(c=>c.id===config.catId)||categorias.find(c=>semAcento(c.nome).trim().startsWith("invest")&&c.tipo==="despesa");
+const refData=ds=>{const c=cicloDaData(ds);return c?refCiclo(c.mi,c.ano):null;};
+const calcInvest=(extrato,cat,config)=>{
+  const subs=cat.subcategorias||[],saldos=config.saldos||{};
+  const lanc=extrato.filter(e=>e.categoriaId===cat.id).map(e=>({e,chave:subs.some(s=>s.id===e.subcategoriaId)?e.subcategoriaId:"geral",ref:refData(e.data),v:-(e.valor||0)}));
+  const itens=[...subs.map(s=>({id:s.id,nome:s.nome})),{id:"geral",nome:subs.length?"Sem subcategoria":cat.nome}]
+    .filter(i=>i.id!=="geral"||!subs.length||lanc.some(l=>l.chave==="geral")||saldos.geral?.valor)
+    .map(i=>{
+      const ini=saldos[i.id]||{},meus=lanc.filter(l=>l.chave===i.id),refIni=ini.valor&&ini.data?refData(ini.data):null;
+      // saldo no fim do ciclo "ref" (ou hoje, sem ref); null = antes do saldo inicial, valor desconhecido
+      const saldo=ref=>ref!==undefined&&refIni!==null&&ref<refIni?null:(ini.valor||0)+meus.filter(l=>(!ini.valor||!ini.data||!l.e.data||l.e.data>=ini.data)&&(ref===undefined||l.ref!==null&&l.ref<=ref)).reduce((s,l)=>s+l.v,0);
+      return{...i,inicial:ini.valor||0,data:ini.data||"",lanc:meus,saldo};
+    });
+  return itens;
+};
+
+function SaldosIniciais({itens,onSave,onClose}){
+  const[d,setD]=useState(()=>Object.fromEntries(itens.map(i=>{
+    // sugestão: começo do ciclo do primeiro lançamento, para nenhum aporte ficar de fora
+    const c=cicloDaData(i.lanc.map(l=>l.e.data||"").filter(Boolean).sort()[0]);
+    return[i.id,{valor:i.inicial,data:i.data||(c?`${c.ano}-${String(c.mi+1).padStart(2,"0")}-15`:hojeLocal())}];
+  })));
+  const set=(id,k,v)=>setD(p=>({...p,[id]:{...p[id],[k]:v}}));
+  return(<Janela titulo="Saldo inicial" onClose={onClose}>
+    <p className="muted">Quanto você já tinha investido e em que data. Os lançamentos feitos a partir dessa data somam em cima; os anteriores não, porque já estão nesse saldo.</p>
+    <form style={{display:"contents"}} onSubmit={e=>{e.preventDefault();onSave(d);}}>
+      {itens.map(i=>(<div className="fgrid" key={i.id}>
+        <b className="w" style={{fontWeight:600}}>{i.nome}</b>
+        <label style={{display:"flex",flexDirection:"column",gap:5}}><span style={LBL}>Saldo (R$)</span><MoneyInput value={d[i.id].valor} zeroVazio onCommit={v=>set(i.id,"valor",Math.abs(v))} inputStyle={CAMPO}/></label>
+        <Inp label="Nesta data" type="date" value={d[i.id].data} onChange={v=>set(i.id,"data",v)}/>
+      </div>))}
+      <div className="dlg-f"><span/><div style={{display:"flex",gap:8}}><Btn variant="ghost" onClick={onClose}>Cancelar</Btn><Btn type="submit" disabled={Object.values(d).some(x=>x.valor&&!x.data)}>Salvar</Btn></div></div>
+    </form>
+  </Janela>);
+}
+
+function TabInvest({extrato,categorias,config,setConfig,ano,setAno,anos,abrirMes,setTab}){
+  const[sel,setSel]=useState("");
+  const[editar,setEditar]=useState(false);
+  const[foco,setFoco]=useState(null);
+  const cat=catInvest(categorias,config);
+  if(!cat)return(<><div className="head"><h1>Investimentos</h1></div><Card><div className="empty">Crie uma categoria de despesa chamada Investimento para acompanhar por aqui.<br/><button className="link" onClick={()=>setTab("cadastro")}>Abrir Cadastro</button></div></Card></>);
+  const itens=calcInvest(extrato,cat,config),vis=itens.some(i=>i.id===sel)?itens.filter(i=>i.id===sel):itens;
+  const lanc=vis.flatMap(i=>i.lanc);
+  const soma=(l,f)=>l.filter(f).reduce((s,x)=>s+Math.abs(x.v),0);
+  const at=cicloAtual(),refAt=refCiclo(at.mi,at.ano),ultRef=Math.max(refAt,...lanc.map(l=>l.ref??-1));
+  const saldoEm=ref=>{const s=vis.map(i=>i.saldo(ref));return s.includes(null)?null:s.reduce((a,b)=>a+b,0);};
+  const total=saldoEm(),inicial=vis.reduce((s,i)=>s+i.inicial,0);
+  const meses=MONTHS.map((nome,mi)=>{
+    const ref=refCiclo(mi,ano),l=lanc.filter(x=>x.ref===ref),{start,end}=getCiclo(mi,ano),dm=d=>d.toLocaleDateString("pt-BR",{day:"2-digit",month:"2-digit"});
+    const ap=soma(l,x=>x.v>0),rg=soma(l,x=>x.v<0);
+    return{nome,mi,ref,periodo:`${dm(start)} a ${dm(end)}`,ap,rg,saldo:ref>ultRef?null:saldoEm(ref)};
+  });
+  const doAno=meses.reduce((s,m)=>s+m.ap,0),rgAno=meses.reduce((s,m)=>s+m.rg,0),comAp=meses.filter(m=>m.ap>0).length;
+  const agora=lanc.filter(l=>l.ref===refAt),apAgora=soma(agora,x=>x.v>0),rgAgora=soma(agora,x=>x.v<0);
+  const teto=tetoEixo(Math.max(...meses.map(m=>m.ap),1)),f=foco===null?null:meses[foco];
+  const traco=<span className="muted">–</span>;
+  return(<>
+    <div className="head"><h1>Investimentos</h1><div className="acts"><SeletorAno ano={ano} setAno={setAno} anos={anos}/><Btn onClick={()=>setEditar(true)}>Saldo inicial</Btn></div></div>
+    <section className="card hero">
+      <div>
+        <span className="muted">Total investido{vis.length===1&&itens.length>1?` em ${vis[0].nome}`:""}</span>
+        <div className={"big num "+(total<0?"neg":"")}>{fmt(total)}</div>
+        <p className="muted">{inicial?`${fmt(inicial)} de saldo inicial`:"Sem saldo inicial."} {!inicial&&<button className="link" onClick={()=>setEditar(true)}>Informar saldo inicial</button>}</p>
+      </div>
+      <div className="hero-r"><div className="stats" style={{gridTemplateColumns:"1fr 1fr"}}>
+        <Stat label={`Investido em ${MONTHS[at.mi].toLowerCase()}`} value={fmt(apAgora)} sub={rgAgora?`Resgatado ${fmt(rgAgora)}`:"ciclo atual"}/>
+        <Stat label={`Investido em ${ano}`} value={fmt(doAno)} sub={rgAno?`Resgatado ${fmt(rgAno)}`:null}/>
+        <Stat label="Média por mês" value={fmt(comAp?doAno/comAp:0)} sub={comAp?`${comAp} ${comAp>1?"meses":"mês"} com aporte em ${ano}`:null}/>
+      </div></div>
+    </section>
+    {itens.length>1&&<div className="cards">{itens.map(i=>{const on=sel===i.id;return(<button key={i.id} className="pcard" aria-pressed={on} onClick={()=>setSel(on?"":i.id)}><span>{i.nome}</span><strong className="num">{fmt(i.saldo())}</strong><small>{on?"Mostrando só este":i.inicial?`Inicial ${fmt(i.inicial)}`:"Sem saldo inicial"}</small></button>);})}</div>}
+    <Card>
+      <div className="card-h"><h2>Quanto foi investido por mês</h2></div>
+      {!doAno?<div className="empty">Nenhum aporte em {ano}. Lançamentos do extrato na categoria {cat.nome} aparecem aqui.</div>:<>
+        <div className="plot" onMouseLeave={()=>setFoco(null)}>
+          {[1,.75,.5,.25,0].map(k=><div key={k} className="grid" style={{bottom:`${k*100}%`,borderTopColor:k?undefined:"transparent"}}><span className="num">{eixo(teto*k)}</span></div>)}
+          <div className="cols">{meses.map(m=>(<button key={m.mi} className={foco===m.mi?"on":""} aria-label={`${m.nome}: investido ${fmt(m.ap)}`} onMouseEnter={()=>setFoco(m.mi)} onFocus={()=>setFoco(m.mi)} onBlur={()=>setFoco(null)} onClick={()=>setFoco(m.mi)}><i style={{height:m.ap>0?`max(3px,${m.ap/teto*100}%)`:0,background:"var(--ok)"}}/></button>))}</div>
+          {f&&<div className="tip num" style={{left:`clamp(70px,${(foco+.5)/12*100}%,calc(100% - 90px))`}}><b>{f.nome}</b><div><span>Investido</span><span>{fmt(f.ap)}</span></div>{f.rg>0&&<div><span>Resgatado</span><span>{fmt(f.rg)}</span></div>}{f.saldo!==null&&<div><span>Total</span><span>{fmt(f.saldo)}</span></div>}</div>}
+        </div>
+        <div className="xax" aria-hidden="true">{MONTHS.map(m=><span key={m}>{m.slice(0,3)}</span>)}</div>
+      </>}
+    </Card>
+    <Card>
+      <div className="card-h"><h2>Mês a mês</h2><p>Toque no mês para ver os lançamentos</p></div>
+      <table><thead><tr><th>Mês</th><th>Investido</th>{rgAno>0&&<th>Resgatado</th>}<th>Total</th></tr></thead>
+      <tbody>{meses.map(m=>(<tr key={m.mi} className="tr-go"><td><button className="link" onClick={()=>abrirMes(m.mi,cat.id)}>{m.nome}</button><div className="muted" style={{fontSize:12.5,fontWeight:400}}>{m.periodo}</div></td><td className="num" style={{fontWeight:600}}>{m.ap?fmtNum(m.ap):traco}</td>{rgAno>0&&<td className="num">{m.rg?fmtNum(m.rg):traco}</td>}<td className="num">{m.saldo===null?traco:fmtNum(m.saldo)}</td></tr>))}</tbody></table>
+    </Card>
+    {editar&&<SaldosIniciais itens={itens} onClose={()=>setEditar(false)} onSave={s=>{setConfig({...config,catId:cat.id,saldos:{...(config.saldos||{}),...s}});setEditar(false);}}/>}
   </>);
 }
 
@@ -1261,7 +1360,7 @@ function SubcatAdder({catId,setCategorias}){
   </div>);
 }
 
-const TABS=[{id:"inicio",label:"Início"},{id:"mensal",label:"Mensal"},{id:"extrato",label:"Extrato"},{id:"cartao",label:"Cartão"},{id:"anual",label:"Anual"}];
+const TABS=[{id:"inicio",label:"Início"},{id:"mensal",label:"Mensal"},{id:"extrato",label:"Extrato"},{id:"cartao",label:"Cartão"},{id:"invest",label:"Investimentos",curto:"Investir"},{id:"anual",label:"Anual"}];
 const DEFAULT_CATS=[{id:"1",nome:"Salário",tipo:"receita",cor:"#5A9E7C"},{id:"2",nome:"Freelance",tipo:"receita",cor:"#9B7EC8"},{id:"3",nome:"Alimentação",tipo:"despesa",cor:"#C9924A"},{id:"4",nome:"Moradia",tipo:"despesa",cor:"#D96B8A"},{id:"5",nome:"Transporte",tipo:"despesa",cor:"#7DBFAD"},{id:"6",nome:"Saúde",tipo:"despesa",cor:"#D96B6B"},{id:"7",nome:"Lazer",tipo:"despesa",cor:"#B8969F"}];
 
 const TelaCentral=({children})=><div style={{minHeight:"100vh",background:C.bg,display:"flex",alignItems:"center",justifyContent:"center",flexDirection:"column",gap:16,padding:24,textAlign:"center"}}><i style={{width:22,height:22,borderRadius:"50%",background:C.accent}}/>{children}</div>;
@@ -1272,13 +1371,15 @@ function App({user}){
   const[tab,setTabRaw]=useState("inicio");
   const[planejar,setPlanejar]=useState(false);
   const[soSemCat,setSoSemCat]=useState(false);
-  const setTab=(t,extra)=>{setTabRaw(t);setPlanejar(extra==="planejar");setSoSemCat(extra==="semcat");window.scrollTo(0,0);};
+  const[catIni,setCatIni]=useState("");
+  const setTab=(t,extra)=>{setTabRaw(t);setPlanejar(extra==="planejar");setSoSemCat(extra==="semcat");setCatIni(extra?.cat||"");window.scrollTo(0,0);};
   const[categorias,setCategorias]=useState(DEFAULT_CATS);
   const[bancos,setBancos]=useState([]);
   const[cartoes,setCartoes]=useState([]);
   const[extrato,setExtrato]=useState([]);
   const[fatura,setFatura]=useState([]);
   const[orcData,setOrcData]=useState({});
+  const[invest,setInvest]=useState({});
   const[mesSel,setMesSel]=useState(()=>cicloAtual().mi);
   const[ano,setAno]=useState(()=>cicloAtual().ano);
   const[erroCarga,setErroCarga]=useState("");
@@ -1319,6 +1420,7 @@ function App({user}){
     setBancos(d.bancos||[]);setCartoes(d.cartoes||[]);
     setExtrato(d.extrato||[]);setFatura(d.fatura||[]);
     setOrcData(d.orcData||{});
+    if(d.invest)setInvest(d.invest); // backups antigos não têm este campo: mantém o atual
   };
 
   useEffect(()=>{
@@ -1331,6 +1433,7 @@ function App({user}){
       if(d.extrato)setExtrato(d.extrato);
       if(d.fatura)setFatura(d.fatura);
       if(d.orcData)setOrcData(d.orcData);
+      if(d.invest)setInvest(d.invest);
     };
     loadAll().then(cloud=>{
       // Se a nuvem veio vazia mas existe backup local com dados, recupera do backup
@@ -1347,7 +1450,7 @@ function App({user}){
 
   useEffect(()=>{
     if(!loaded)return;
-    const payload={categorias,bancos,cartoes,extrato,fatura,orcData};
+    const payload={categorias,bancos,cartoes,extrato,fatura,orcData,invest};
     payloadRef.current=payload;
     saveLocal(payload);
     setSyncStatus("salvando");
@@ -1355,7 +1458,7 @@ function App({user}){
     saveTimer.current=setTimeout(()=>{
       saveAll(payload).then(()=>setSyncStatus("ok")).catch(()=>setSyncStatus("erro"));
     },1200);
-  },[categorias,bancos,cartoes,extrato,fatura,orcData,loaded]);
+  },[categorias,bancos,cartoes,extrato,fatura,orcData,invest,loaded]);
 
   const orcamentos={data:orcData,update:(k,v)=>setOrcData(p=>({...p,[k]:v})),aplicar:f=>setOrcData(p=>({...p,...f(p)}))};
   const sair=async()=>{
@@ -1383,7 +1486,7 @@ function App({user}){
   return(<>
     <header className="top"><div className="top-in">
       <div className="brand"><i/>Meu Financeiro</div>
-      <nav className="nav" aria-label="Telas">{TABS.map(t=>(<button key={t.id} aria-current={tab===t.id?"page":undefined} onClick={()=>setTab(t.id)}><Icone n={t.id} t={22}/>{t.label}{contagem[t.id]>0&&<span className="count" title={`${contagem[t.id]} sem categoria`}>{contagem[t.id]}</span>}</button>))}</nav>
+      <nav className="nav" aria-label="Telas">{TABS.map(t=>(<button key={t.id} aria-current={tab===t.id?"page":undefined} onClick={()=>setTab(t.id)}><Icone n={t.id} t={22}/>{t.curto?<><span className="so-d">{t.label}</span><span className="so-m" aria-hidden="true">{t.curto}</span></>:t.label}{contagem[t.id]>0&&<span className="count" title={`${contagem[t.id]} sem categoria`}>{contagem[t.id]}</span>}</button>))}</nav>
       <div className="top-r">
         <span className={"sync "+syncStatus} role="status">{syncLabels[syncStatus]}</span>
         <button className="icon" aria-label="Cadastro" title="Cadastro" aria-current={tab==="cadastro"?"page":undefined} onClick={()=>setTab("cadastro")}><Icone n="cadastro"/></button>
@@ -1394,9 +1497,10 @@ function App({user}){
       {tab==="inicio"&&<TabInicio extrato={extrato} fatura={fatura} categorias={categorias} cartoes={cartoes} orc={orcData} mesSel={mesSel} ano={ano} irPara={irPara} saldoTotal={saldoTotal} setTab={setTab}/>}
       {tab==="anual"&&<TabAnual extrato={extrato} categorias={categorias} saldoTotal={saldoTotal} calcSaldoBanco={calcSaldoBanco} bancos={bancos} ano={ano} setAno={setAno} anos={anos} abrirMes={m=>{setMesSel(m);setTab("mensal");}}/>}
       {tab==="mensal"&&<TabMensal extrato={extrato} orcamentos={orcamentos} categorias={categorias} mesSel={mesSel} setMesSel={setMesSel} ano={ano} setAno={setAno} anos={anos} planejar={planejar} setPlanejar={setPlanejar}/>}
-      {tab==="extrato"&&<TabExtrato extrato={extrato} setExtrato={setExtrato} categorias={categorias} bancos={bancos} calcSaldoBanco={calcSaldoBanco} mesSel={mesSel} ano={ano} irPara={irPara} soSemCat={soSemCat}/>}
+      {tab==="extrato"&&<TabExtrato extrato={extrato} setExtrato={setExtrato} categorias={categorias} bancos={bancos} calcSaldoBanco={calcSaldoBanco} mesSel={mesSel} ano={ano} irPara={irPara} soSemCat={soSemCat} catIni={catIni}/>}
+      {tab==="invest"&&<TabInvest extrato={extrato} categorias={categorias} config={invest} setConfig={setInvest} ano={ano} setAno={setAno} anos={anos} abrirMes={(m,cat)=>{setMesSel(m);setTab("extrato",{cat});}} setTab={setTab}/>}
       {tab==="cartao"&&<TabCartao fatura={fatura} setFatura={setFatura} categorias={categorias} cartoes={cartoes} setCartoes={setCartoes}/>}
-      {tab==="cadastro"&&<TabCadastro categorias={categorias} setCategorias={setCategorias} bancos={bancos} setBancos={setBancos} allData={{categorias,bancos,cartoes,extrato,fatura,orcData}} restore={restoreBackup}/>}
+      {tab==="cadastro"&&<TabCadastro categorias={categorias} setCategorias={setCategorias} bancos={bancos} setBancos={setBancos} allData={{categorias,bancos,cartoes,extrato,fatura,orcData,invest}} restore={restoreBackup}/>}
     </main>
   </>);
 }
