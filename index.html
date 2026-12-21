@@ -119,6 +119,8 @@ textarea{width:100%;background:var(--alt);border:1px solid var(--line);border-ra
 .stat small{display:block;color:var(--muted);font-size:12.5px;margin-top:2px}
 .hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:22px 40px;align-items:center}
 .hero .big{font-size:clamp(32px,5vw,44px);font-weight:700;letter-spacing:-.035em;line-height:1.1;margin:4px 0 6px}
+.livre{list-style:none;margin:14px 0 0;padding:12px 0 0;border-top:1px solid var(--line);display:grid;gap:7px;font-size:13.5px}
+.livre li{display:flex;justify-content:space-between;gap:12px}.livre span{color:var(--muted)}.livre b{font-weight:600;white-space:nowrap}
 .hero-r{border-left:1px solid var(--line);padding-left:40px}
 .meter{height:10px;border-radius:99px;background:#F3E8EC;overflow:hidden}
 .meter i{display:block;height:100%;border-radius:99px;background:var(--desp)}
@@ -538,6 +540,14 @@ const CatSelect=({catId,subId,onCat,onSub,categorias,tipoFiltro,ocultaTransf})=>
 const Valor=({v})=><span className={"val num "+(v>0?"rec":"")}>{v>0?"+ ":v<0?"− ":""}{fmt(Math.abs(v||0))}</span>;
 
 // ── INÍCIO — resumo do mês ───────────────────────────────────────────────────
+// Livre de verdade: o que há nas contas, mais o que ainda vai entrar, menos o que ainda vai sair.
+// "Ainda vai" é o previsto que falta em cada categoria; a que já passou do previsto não devolve nada.
+const calcLivre=(r,saldo)=>{
+  const falta=f=>r.cats.filter(f).map(c=>({id:c.id,nome:c.nome,v:Math.round((c.prev-c.real)*100)/100})).filter(c=>c.v>0).sort((a,b)=>b.v-a.v);
+  const sair=falta(c=>c.tipo!=="receita"),entrar=falta(c=>c.tipo==="receita"),soma=l=>l.reduce((s,c)=>s+c.v,0);
+  return{sair,entrar,livre:Math.round((saldo+soma(entrar)-soma(sair))*100)/100};
+};
+
 // Conta de reserva: dinheiro com destino certo, não entra na soma das contas.
 // Vale a escolha feita no Cadastro; sem escolha, contas com nome "Reserva..." ficam fora.
 const ehReserva=b=>typeof b.foraDoTotal==="boolean"?b.foraDoTotal:/^\s*reserva/i.test(b.nome||"");
@@ -550,6 +560,7 @@ function TabInicio({extrato,fatura,categorias,cartoes,orc,mesSel,ano,irPara,sald
   const at=cicloAtual(),ehAtual=at.mi===mesSel&&at.ano===ano;
   const dias=ehAtual?Math.max(1,Math.round((end-new Date().setHours(12,0,0,0))/864e5)+1):0;
   const resta=r.despPrev-r.despReal,pct=r.despPrev>0?r.despReal/r.despPrev*100:0;
+  const lv=ehAtual&&r.despPrev>0?calcLivre(r,saldoTotal):null;
   const desp=comOutras((aberta?comFatura(r.cats,ab):r.cats).filter(c=>c.tipo==="despesa"&&(c.real>0||c.prev>0)).sort((a,b)=>b.real-a.real||b.prev-a.prev),8);
   const fats=[0,1,2].map(d=>{
     const ref=ano*12+mesSel+d,m=ref%12,a=Math.floor(ref/12);
@@ -563,7 +574,16 @@ function TabInicio({extrato,fatura,categorias,cartoes,orc,mesSel,ano,irPara,sald
     <div className="head"><PassoMes mes={mesSel} ano={ano} ir={irPara}/><p>Ciclo de {start.toLocaleDateString("pt-BR")} a {end.toLocaleDateString("pt-BR")}</p></div>
     {sem>0&&<div className="note"><span>{sem} lançamento{sem>1?"s":""} sem categoria. {sem>1?"Eles não entram":"Ele não entra"} nos gastos por categoria.</span><button className="link" onClick={()=>setTab(semExt?"extrato":"cartao","semcat")}>Categorizar</button></div>}
     <section className="card hero">
-      {r.despPrev>0?<div>
+      {lv?<div>
+        <span className="muted">{lv.livre>=0?"Livre de verdade":"Vai faltar até o fim do ciclo"}</span>
+        <div className={"big num "+(lv.livre<0?"neg":"")}>{fmt(Math.abs(lv.livre))}</div>
+        <p className="muted">{lv.livre>0?"para gastos fora do plano, ":"se tudo sair como planejado, "}até {end.toLocaleDateString("pt-BR",{day:"2-digit",month:"2-digit"})}</p>
+        <ul className="livre">
+          <li><span>Na conta hoje</span><b className="num">{fmt(saldoTotal)}</b></li>
+          {lv.entrar.map(c=><li key={c.id}><span>{c.nome}, a receber</span><b className="num">+ {fmt(c.v)}</b></li>)}
+          {lv.sair.map(c=><li key={c.id}><span>{c.nome}, ainda vai sair</span><b className="num">− {fmt(c.v)}</b></li>)}
+        </ul>
+      </div>:r.despPrev>0?<div>
         <span className="muted">{resta>=0?"Ainda pode gastar":"Passou do previsto em"}</span>
         <div className={"big num "+(resta<0?"neg":"")}>{fmt(Math.abs(resta))}</div>
         <p className="muted">{ehAtual&&resta>0?`${dias>1?`Faltam ${dias} dias`:"Último dia"} do ciclo: ${fmt(resta/dias)} por dia`:`${Math.round(pct)}% do previsto usado`}</p>
@@ -576,6 +596,7 @@ function TabInicio({extrato,fatura,categorias,cartoes,orc,mesSel,ano,irPara,sald
         {r.despPrev>0&&<div style={{marginBottom:18}}>
           <div style={{display:"flex",justifyContent:"space-between",marginBottom:7,gap:10}}><span className="muted">Gasto <b className="num" style={{color:C.text}}>{fmt(r.despReal)}</b></span><span className="muted">Previsto <b className="num" style={{color:C.text}}>{fmt(r.despPrev)}</b></span></div>
           <div className="meter"><i className={pct>100?"over":""} style={{width:`${Math.min(pct,100)}%`}}/></div>
+          {lv&&<p className="muted" style={{fontSize:13,marginTop:7}}>{resta>=0?`Faltam ${fmt(resta)} para o limite do orçamento`:`Passou ${fmt(-resta)} do limite do orçamento`}</p>}
         </div>}
         <div className="stats" style={{gridTemplateColumns:"1fr 1fr"}}>
           <Stat label="Receitas" value={fmt(r.recReal)} sub={r.recPrev>0?`de ${fmt(r.recPrev)} previstos`:null}/>
