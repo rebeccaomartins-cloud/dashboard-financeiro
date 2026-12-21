@@ -57,7 +57,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&display=swap" rel="stylesheet"/>
 <style>
 /* Layout: cabeçalho com abas (menu inferior no celular); cada tela é uma coluna de cartões brancos sobre fundo rosado, com o número principal primeiro */
-:root{--bg:#FBF6F7;--surface:#FFFFFF;--alt:#FCF8F9;--line:#EEE2E6;--ink:#2E2126;--mid:#5F4D54;--muted:#7E6870;--accent:#B23E64;--soft:#FAEBF0;--rec:#3676B8;--desp:#C4476E;--inv:#C08A1C;--ok:#1B7564;--bad:#B3372F;color-scheme:light}
+:root{--bg:#FBF6F7;--surface:#FFFFFF;--alt:#FCF8F9;--line:#EEE2E6;--ink:#2E2126;--mid:#5F4D54;--muted:#7E6870;--accent:#B23E64;--soft:#FAEBF0;--rec:#3676B8;--desp:#C4476E;--inv:#C08A1C;--inv2:#6A5AAE;--inv3:#0A917C;--ok:#1B7564;--bad:#B3372F;color-scheme:light}
 *{box-sizing:border-box;margin:0;padding:0}
 body{background:var(--bg);color:var(--ink);font-family:'Figtree',system-ui,sans-serif;font-size:14px;line-height:1.45;-webkit-font-smoothing:antialiased}
 input,select,textarea,button{font-family:inherit;color:inherit}
@@ -143,6 +143,7 @@ textarea{width:100%;background:var(--alt);border:1px solid var(--line);border-ra
 .cols{position:absolute;inset:0;display:grid;grid-template-columns:repeat(12,1fr)}
 .cols button{border:0;background:none;display:flex;align-items:flex-end;justify-content:center;gap:2px;height:100%;border-radius:8px 8px 0 0;padding:0 12%}
 .cols button:hover,.cols button.on{background:rgba(178,62,100,.06)}
+.pilha{flex:1;max-width:20px;height:100%;display:flex;flex-direction:column-reverse;gap:2px}.cols .pilha i{flex:none;max-width:none;border-radius:0}.cols .pilha i:last-child{border-radius:4px 4px 0 0}
 .cols i{flex:1;max-width:20px;border-radius:4px 4px 0 0}
 .xax{display:grid;grid-template-columns:repeat(12,1fr);margin:6px 0 0 52px;text-align:center;font-size:12px;color:var(--muted)}
 .tip{position:absolute;bottom:calc(100% - 60px);transform:translateX(-50%);background:var(--ink);color:#fff;border-radius:10px;padding:9px 12px;font-size:12.5px;pointer-events:none;z-index:5;white-space:nowrap;box-shadow:0 6px 20px rgba(46,33,38,.2)}
@@ -258,6 +259,9 @@ dialog:has(.larga){width:min(860px,calc(100vw - 32px));max-width:none}
 @media (max-width:760px){.so-m{display:inline}.so-d{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}}
 @media (min-width:761px) and (max-width:960px){.nav button{padding:9px 8px}.nav{gap:0}}
 @media (max-width:760px){.ano td,.ano th{font-size:12px;padding-left:4px}.ano td:first-child{padding-left:0}}
+
+.rolagem{overflow-x:auto}.acum-m{display:none}
+@media (max-width:760px){.abre .acum{display:none}.abre .acum-m{display:block;font-size:11.5px;font-weight:400;color:var(--muted);white-space:nowrap}}
 </style>
 </head>
 <body>
@@ -1032,14 +1036,20 @@ function TabInvest({extrato,categorias,config,setConfig,ano,setAno,anos,abrirMes
   const at=cicloAtual(),refAt=refCiclo(at.mi,at.ano),ultRef=Math.max(refAt,...lanc.map(l=>l.ref??-1));
   const saldoEm=ref=>{const s=vis.map(i=>i.saldo(ref));return s.includes(null)?null:s.reduce((a,b)=>a+b,0);};
   const total=saldoEm(),inicial=vis.reduce((s,i)=>s+i.inicial,0);
+  // cada tipo com a sua cor fixa; com mais de três, os dois maiores e "Outros"
+  const somaAp=i=>soma(i.lanc,x=>x.v>0),porValor=itens.slice().sort((a,b)=>somaAp(b)-somaAp(a));
+  const partes=(itens.length<=3?itens.map(i=>({id:i.id,nome:i.nome,itens:[i]})):[...porValor.slice(0,2).map(i=>({id:i.id,nome:i.nome,itens:[i]})),{id:"outros",nome:"Outros",itens:porValor.slice(2)}])
+    .map((p,k)=>({...p,cor:`var(--inv${k?k+1:""})`,lanc:p.itens.filter(i=>vis.includes(i)).flatMap(i=>i.lanc)}));
   const meses=MONTHS.map((nome,mi)=>{
     const ref=refCiclo(mi,ano),l=lanc.filter(x=>x.ref===ref),{start,end}=getCiclo(mi,ano),dm=d=>d.toLocaleDateString("pt-BR",{day:"2-digit",month:"2-digit"});
     const ap=soma(l,x=>x.v>0),rg=soma(l,x=>x.v<0);
-    return{nome,mi,ref,periodo:`${dm(start)} a ${dm(end)}`,ap,rg,saldo:ref>ultRef?null:saldoEm(ref)};
+    const por=partes.map(p=>soma(p.lanc,x=>x.ref===ref&&x.v>0));
+    return{nome,mi,ref,por,periodo:`${dm(start)} a ${dm(end)}`,ap,rg,saldo:ref>ultRef?null:saldoEm(ref)};
   });
   const doAno=meses.reduce((s,m)=>s+m.ap,0),rgAno=meses.reduce((s,m)=>s+m.rg,0),comAp=meses.filter(m=>m.ap>0).length;
   const agora=lanc.filter(l=>l.ref===refAt),apAgora=soma(agora,x=>x.v>0),rgAgora=soma(agora,x=>x.v<0);
   const teto=tetoEixo(Math.max(...meses.map(m=>m.ap),1)),f=foco===null?null:meses[foco];
+  const ativas=partes.map((p,k)=>({...p,k})).filter(p=>meses.some(m=>m.por[p.k]>0)),abre=ativas.length>1;
   const traco=<span className="muted">–</span>;
   return(<>
     <div className="head"><h1>Investimentos</h1><div className="acts"><SeletorAno ano={ano} setAno={setAno} anos={anos}/><Btn onClick={()=>setEditar(true)}>Saldo inicial</Btn></div></div>
@@ -1057,20 +1067,21 @@ function TabInvest({extrato,categorias,config,setConfig,ano,setAno,anos,abrirMes
     </section>
     {itens.length>1&&<div className="cards">{itens.map(i=>{const on=sel===i.id;return(<button key={i.id} className="pcard" aria-pressed={on} onClick={()=>setSel(on?"":i.id)}><span>{i.nome}</span><strong className="num">{fmt(i.saldo())}</strong><small>{on?"Mostrando só este":i.inicial?`Inicial ${fmt(i.inicial)}`:"Sem saldo inicial"}</small></button>);})}</div>}
     <Card>
-      <div className="card-h"><h2>Quanto foi investido por mês</h2></div>
+      <div className="card-h"><h2>Quanto foi investido por mês</h2>{abre&&<div className="key">{ativas.map(p=><span key={p.id}><i style={{background:p.cor}}/>{p.nome}</span>)}</div>}</div>
       {!doAno?<div className="empty">Nenhum aporte em {ano}. Lançamentos do extrato na categoria {cat.nome} aparecem aqui.</div>:<>
         <div className="plot" onMouseLeave={()=>setFoco(null)}>
           {[1,.75,.5,.25,0].map(k=><div key={k} className="grid" style={{bottom:`${k*100}%`,borderTopColor:k?undefined:"transparent"}}><span className="num">{eixo(teto*k)}</span></div>)}
-          <div className="cols">{meses.map(m=>(<button key={m.mi} className={foco===m.mi?"on":""} aria-label={`${m.nome}: investido ${fmt(m.ap)}`} onMouseEnter={()=>setFoco(m.mi)} onFocus={()=>setFoco(m.mi)} onBlur={()=>setFoco(null)} onClick={()=>setFoco(m.mi)}><i style={{height:m.ap>0?`max(3px,${m.ap/teto*100}%)`:0,background:"var(--inv)"}}/></button>))}</div>
-          {f&&<div className="tip num" style={{left:`clamp(70px,${(foco+.5)/12*100}%,calc(100% - 90px))`}}><b>{f.nome}</b><div><span>Investido</span><span>{fmt(f.ap)}</span></div>{f.rg>0&&<div><span>Resgatado</span><span>{fmt(f.rg)}</span></div>}{f.saldo!==null&&<div><span>Total</span><span>{fmt(f.saldo)}</span></div>}</div>}
+          <div className="cols">{meses.map(m=>(<button key={m.mi} className={foco===m.mi?"on":""} aria-label={`${m.nome}: investido ${fmt(m.ap)}${abre?ativas.map(p=>`, ${p.nome} ${fmt(m.por[p.k])}`).join(""):""}`} onMouseEnter={()=>setFoco(m.mi)} onFocus={()=>setFoco(m.mi)} onBlur={()=>setFoco(null)} onClick={()=>setFoco(m.mi)}><span className="pilha">{ativas.filter(p=>m.por[p.k]>0).map(p=><i key={p.id} style={{height:`max(3px,${m.por[p.k]/teto*100}%)`,background:p.cor}}/>)}</span></button>))}</div>
+          {f&&<div className="tip num" style={{left:`clamp(70px,${(foco+.5)/12*100}%,calc(100% - 90px))`}}><b>{f.nome}</b>{abre&&ativas.map(p=><div key={p.id}><span>{p.nome}</span><span>{fmt(f.por[p.k])}</span></div>)}<div><span>{abre?"Total do mês":"Investido"}</span><span>{fmt(f.ap)}</span></div>{f.rg>0&&<div><span>Resgatado</span><span>{fmt(f.rg)}</span></div>}{f.saldo!==null&&<div><span>Acumulado</span><span>{fmt(f.saldo)}</span></div>}</div>}
         </div>
         <div className="xax" aria-hidden="true">{MONTHS.map(m=><span key={m}>{m.slice(0,3)}</span>)}</div>
       </>}
     </Card>
     <Card>
       <div className="card-h"><h2>Mês a mês</h2><p>Toque no mês para ver os lançamentos</p></div>
-      <table><thead><tr><th>Mês</th><th>Investido</th>{rgAno>0&&<th>Resgatado</th>}<th>Total</th></tr></thead>
-      <tbody>{meses.map(m=>(<tr key={m.mi} className="tr-go"><td><button className="link" onClick={()=>abrirMes(m.mi,cat.id)}>{m.nome}</button><div className="muted" style={{fontSize:12.5,fontWeight:400}}>{m.periodo}</div></td><td className="num" style={{fontWeight:600}}>{m.ap?fmtNum(m.ap):traco}</td>{rgAno>0&&<td className="num">{m.rg?fmtNum(m.rg):traco}</td>}<td className="num">{m.saldo===null?traco:fmtNum(m.saldo)}</td></tr>))}</tbody></table>
+      <div className="rolagem"><table className={"ano"+(abre?" abre":"")}><thead><tr><th>Mês</th>{abre&&ativas.map(p=><th key={p.id}>{p.nome}</th>)}<th>{abre?"Total do mês":"Investido"}</th>{rgAno>0&&<th>Resgatado</th>}<th className="acum">Acumulado</th></tr></thead>
+      <tbody>{meses.map(m=>(<tr key={m.mi} className="tr-go"><td><button className="link" onClick={()=>abrirMes(m.mi,cat.id)}>{m.nome}</button><div className="muted" style={{fontSize:12.5,fontWeight:400}}>{m.periodo}</div></td>{abre&&ativas.map(p=><td key={p.id} className="num">{m.por[p.k]?fmtNum(m.por[p.k]):traco}</td>)}<td className="num" style={{fontWeight:600}}>{m.ap?fmtNum(m.ap):traco}{abre&&m.saldo!==null&&<small className="acum-m">acum. {fmtNum(m.saldo)}</small>}</td>{rgAno>0&&<td className="num">{m.rg?fmtNum(m.rg):traco}</td>}<td className="num acum">{m.saldo===null?traco:fmtNum(m.saldo)}</td></tr>))}</tbody>
+      {abre&&<tfoot><tr><td style={{fontWeight:600}}>Total de {ano}</td>{ativas.map(p=><td key={p.id} className="num" style={{fontWeight:600}}>{fmtNum(meses.reduce((s,m)=>s+m.por[p.k],0))}</td>)}<td className="num" style={{fontWeight:600}}>{fmtNum(doAno)}</td>{rgAno>0&&<td className="num">{fmtNum(rgAno)}</td>}<td className="acum"/></tr></tfoot>}</table></div>
     </Card>
     {editar&&<SaldosIniciais itens={itens} onClose={()=>setEditar(false)} onSave={s=>{setConfig({...config,catId:cat.id,saldos:{...(config.saldos||{}),...s}});setEditar(false);}}/>}
   </>);
