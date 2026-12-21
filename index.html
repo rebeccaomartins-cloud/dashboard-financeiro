@@ -12,7 +12,7 @@
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
   import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
-  import { getFirestore, doc, getDoc, setDoc } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+  import { getFirestore, doc, getDoc, runTransaction, onSnapshot } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
   const firebaseConfig = {
     apiKey: "AIzaSyCGUExdIhHlDWcjoluqsuUXbTxhKIWt0zI",
     authDomain: "gestao-financeira-86bfd.firebaseapp.com",
@@ -27,7 +27,8 @@
     let dados = (await import("./demo-dados.js")).default;
     let avisar = () => {};
     window._fbLoad = async () => structuredClone(dados);
-    window._fbSave = async (d) => { dados = structuredClone(d); };
+    window._fbSync = async (juntar) => { const r = juntar(structuredClone(dados)); if (r.gravar) dados = structuredClone(r.dados); return r.dados; };
+    window._fbWatch = () => () => {};
     window._fbOnUser = (cb) => { avisar = cb; cb(null); };
     window._fbEntrar = async () => avisar({ uid: "demo", email: "demo@exemplo.com" });
     window._fbSair = async () => avisar(null);
@@ -39,9 +40,13 @@
     window._fbLoad = async () => {
       const snap = await getDoc(DOC); return snap.exists() ? snap.data() : null;
     };
-    window._fbSave = async (data) => {
-      await setDoc(DOC, data);
-    };
+    // Lê o que está na nuvem e grava na mesma operação: ninguém grava por cima sem ver o que mudou
+    window._fbSync = (juntar) => runTransaction(db, async (tx) => {
+      const snap = await tx.get(DOC), r = juntar(snap.exists() ? snap.data() : null);
+      if (r.gravar) tx.set(DOC, r.dados);
+      return r.dados;
+    });
+    window._fbWatch = (cb) => onSnapshot(DOC, (s) => { if (s.exists() && !s.metadata.hasPendingWrites) cb(s.data()); }, () => {});
     window._fbOnUser = (cb) => onAuthStateChanged(auth, cb);
     window._fbEntrar = async () => {
       const provider = new GoogleAuthProvider();
@@ -271,7 +276,36 @@ const {useState,useMemo,useEffect,useRef}=React;
 
 const waitFb=()=>new Promise(res=>{if(window._fbReady)return res();window.addEventListener("fbready",res,{once:true});});
 const loadAll=async()=>{await waitFb();return window._fbLoad?window._fbLoad():null;};
-const saveAll=async(data)=>{await waitFb();if(window._fbSave)return window._fbSave(data);};
+// Compara conteúdo, sem ligar para a ordem dos campos
+const igual=(a,b)=>{
+  if(Object.is(a,b))return true;
+  if(!a||!b||typeof a!=="object"||typeof b!=="object"||Array.isArray(a)!==Array.isArray(b))return false;
+  if(Array.isArray(a))return a.length===b.length&&a.every((x,i)=>igual(x,b[i]));
+  return[...new Set([...Object.keys(a),...Object.keys(b)])].every(k=>igual(a[k],b[k]));
+};
+const porId=l=>{const n={},m=new Map();(Array.isArray(l)?l:[]).forEach(x=>{const k=String(x.id);n[k]=(n[k]||0)+1;m.set(k+"#"+n[k],x);});return m;};
+const ehLista=l=>Array.isArray(l)&&l.every(x=>x&&x.id!==undefined);
+const ehObj=o=>!!o&&typeof o==="object"&&!Array.isArray(o);
+// Junta o que mudou aqui com o que mudou em outro aparelho, a partir da última versão em comum.
+// Mesmo item mudado nos dois: vale o daqui. Apagado de um lado e editado do outro: fica o editado.
+const juntar3=(base,aqui,la)=>{
+  if(igual(aqui,base))return la;
+  if(igual(la,base)||igual(aqui,la))return aqui;
+  const unir=(mb,ma,ml)=>{const r=[];
+    ml.forEach((x,k)=>{if(ma.has(k))r.push([k,juntar3(mb.get(k),ma.get(k),x)]);else if(!mb.has(k)||!igual(x,mb.get(k)))r.push([k,x]);});
+    ma.forEach((x,k)=>{if(!ml.has(k)&&(!mb.has(k)||!igual(x,mb.get(k))))r.push([k,x]);});
+    return r;};
+  if(ehLista(aqui)&&ehLista(la))return unir(ehLista(base)?porId(base):new Map(),porId(aqui),porId(la)).map(x=>x[1]);
+  if(ehObj(aqui)&&ehObj(la)&&!("valor" in aqui)){const m=o=>new Map(Object.entries(ehObj(o)?o:{}).filter(x=>x[1]!==undefined));return Object.fromEntries(unir(m(base),m(aqui),m(la)));}
+  return aqui;
+};
+// Decide o que gravar: campo que sumiu da nuvem (versão antiga do dashboard) não conta como apagado
+const juntarNuvem=(base,aqui)=>nuvem=>{
+  if(!nuvem)return{dados:aqui,gravar:true};
+  const dados=juntar3(base||{},aqui,{...(base||{}),...nuvem});
+  return{dados,gravar:!igual(dados,nuvem)};
+};
+const syncAll=async(base,aqui)=>{await waitFb();return window._fbSync(juntarNuvem(base,aqui));};
 const LSKEY=/[?&]demo\b/.test(location.search)?"financeiro_demo":"financeiro_backup_v1";
 const hasData=(d)=>!!(d&&((d.extrato&&d.extrato.length)||(d.fatura&&d.fatura.length)||(d.bancos&&d.bancos.length)||(d.cartoes&&d.cartoes.length)||(d.orcData&&Object.keys(d.orcData).length)));
 const loadLocal=()=>{try{const r=localStorage.getItem(LSKEY);return r?JSON.parse(r):null;}catch(e){return null;}};
@@ -802,6 +836,31 @@ const marcarRepetidos=(novos,existentes,campo)=>{
   return r.map((x,i)=>x||tirar(novos[i],false));
 };
 
+// Número da parcela escrito na descrição: "3/6" ou "3 de 6"
+const numParcela=s=>{const m=[...String(s||"").matchAll(/(?:^|[^\d\/])(\d{1,2})\s*(?:\/|de)\s*(\d{1,2})(?![\d\/])/gi)].pop();const a=m&&+m[1],b=m&&+m[2];return m&&a>0&&b>1&&a<=b?{k:a,n:b}:null;};
+const difValor=(a,b)=>Math.abs(Math.abs(a.valor)-Math.abs(b.valor));
+// Liga cada linha do banco à parcela prevista correspondente. O banco pode mudar alguns centavos: até R$ 0,10
+// vale se o número da parcela confere ou se a compra é antiga demais para ser desta fatura.
+const casarPrevistas=(novos,previstas)=>{
+  const pares=[];
+  novos.forEach((n,i)=>n&&previstas.forEach((p,j)=>{
+    const dif=difValor(n,p),num=numParcela(n.descricao),conf=!!num&&num.k===p.parcela&&num.n===p.totalParcelas;
+    const corte=new Date(p.ano_fatura,p.mes_fatura,15-42,12).toISOString().slice(0,10);
+    if(dif<.02||dif<.105&&(conf||!num&&n.data<corte))pares.push([dif-(conf?1:0),i,j]);
+  }));
+  const r=novos.map(()=>null),usadas=new Set();
+  pares.sort((a,b)=>a[0]-b[0]).forEach(([,i,j])=>{if(!r[i]&&!usadas.has(j)){r[i]=previstas[j];usadas.add(j);}});
+  return r;
+};
+// Mesmo valor com a data poucos dias diferente: compra digitada à mão ou que o banco ainda não tinha confirmado
+const acharParecidos=(novos,existentes)=>{
+  const livres=existentes.slice(),dias=(a,b)=>Math.abs(new Date(a)-new Date(b))/864e5;
+  return novos.map(n=>{
+    if(!n)return null;
+    const i=livres.findIndex(x=>difValor(n,x)<.005&&x.data&&dias(n.data,x.data)<=4&&(!x.descBanco||[chaveDesc(x.descBanco),chaveDesc(x.descricao)].includes(chaveDesc(n.descricao))));
+    return i<0?null:livres.splice(i,1)[0];
+  });
+};
 // Conferência antes de importar: nada é gravado até confirmar.
 // itens = [{e, sug, rep}] — sug: categoria sugerida; rep: lançamento já existente igual a este.
 function ConferirImport({itens,ignoradas,categorias,bancos,cartao,onConfirm,onVoltar}){
@@ -809,15 +868,15 @@ function ConferirImport({itens,ignoradas,categorias,bancos,cartao,onConfirm,onVo
   const[lim,setLim]=useState(100);
   const mexe=(i,f)=>setL(p=>p.map((x,j)=>j===i?f(x):x));
   const cat=(i,m)=>mexe(i,x=>({...x,daSug:false,e:{...x.e,...m}}));
-  const usar=l.filter(x=>x.usar),reps=l.filter(x=>x.rep).length,sug=usar.filter(x=>x.daSug).length,sem=usar.filter(x=>!x.e.categoriaId).length;
+  const usar=l.filter(x=>x.usar),reps=l.filter(x=>x.rep).length,sug=usar.filter(x=>x.daSug).length,pv=usar.filter(x=>x.prev).length,sem=usar.filter(x=>!x.e.categoriaId).length;
   const pl=(n,s,p)=>`${n} ${n===1?s:p}`;
   return(<>
     <div className="note" style={{display:"block"}}>
-      <b>{pl(l.length,"lançamento encontrado","lançamentos encontrados")}.</b> {sug>0&&`${pl(sug,"já veio","já vieram")} com categoria sugerida. `}{sem>0&&`${pl(sem,"está","estão")} sem categoria: escolha agora ou depois, na lista. `}{reps>0&&`${pl(reps,"parece repetido e está desmarcado","parecem repetidos e estão desmarcados")}. `}{ignoradas>0&&`${pl(ignoradas,"linha ignorada","linhas ignoradas")} por não ter data (cabeçalho, por exemplo).`}
+      <b>{pl(l.length,"lançamento encontrado","lançamentos encontrados")}.</b> {sug>0&&`${pl(sug,"já veio","já vieram")} com categoria sugerida. `}{sem>0&&`${pl(sem,"está","estão")} sem categoria: escolha agora ou depois, na lista. `}{reps>0&&`${pl(reps,"parece repetido e está desmarcado","parecem repetidos e estão desmarcados")}. `}{pv>0&&`${pl(pv,"entra no lugar da parcela que já estava prevista","entram no lugar de parcelas que já estavam previstas")}. `}{ignoradas>0&&`${pl(ignoradas,"linha ignorada","linhas ignoradas")} por não ter data (cabeçalho, por exemplo).`}
     </div>
     <div className="conf">{l.slice(0,lim).map((x,i)=>(<div key={i} className={"conf-l"+(x.usar?"":" off")}>
       <input type="checkbox" checked={x.usar} aria-label={`Importar ${x.e.descricao||"lançamento"} de ${fmtDate(x.e.data)}`} onChange={ev=>mexe(i,y=>({...y,usar:ev.target.checked}))}/>
-      <div className="conf-d"><b>{x.e.descricao||"Sem descrição"}</b><small className="muted">{fmtDate(x.e.data)}{x.rep?` · já lançado${chaveDesc(x.rep.descricao)!==chaveDesc(x.e.descricao)?` como "${x.rep.descricao}"`:""}`:""}</small></div>
+      <div className="conf-d"><b>{x.e.descricao||"Sem descrição"}</b><small className="muted">{fmtDate(x.e.data)}{x.rep?` · já lançado${chaveDesc(x.rep.descricao)!==chaveDesc(x.e.descricao)?` como "${x.rep.descricao}"`:""}${x.rep.data!==x.e.data?` em ${fmtDate(x.rep.data)}`:""}`:x.prev?` · parcela já prevista: ${x.prev.descricao}`:""}</small></div>
       {cartao?<span className="val num">{fmt(Math.abs(x.e.valor))}</span>:<Valor v={x.e.valor}/>}
       {x.usar&&<div className="conf-c">
         <CatSelect catId={x.e.categoriaId||""} subId={x.e.subcategoriaId||""} onCat={v=>cat(i,{categoriaId:v,subcategoriaId:"",transferenciaParaId:""})} onSub={v=>cat(i,{subcategoriaId:v})} categorias={categorias} tipoFiltro={cartao?"despesa":undefined} ocultaTransf={cartao}/>
@@ -922,7 +981,7 @@ function TabExtrato({extrato,setExtrato,categorias,bancos,calcSaldoBanco,mesSel,
     irParaMesDe(novos);
     setShowImp(false);setConf(null);
   };
-  const novo=()=>setEdit({novo:true,item:{id:Date.now(),data:verTodos||dateInCiclo(hojeLocal(),mesSel,ano)?hojeLocal():`${ano}-${String(mesSel+1).padStart(2,"0")}-15`,descricao:"",valor:0,categoriaId:"",subcategoriaId:"",bancoId:filterBanco||(bancos.length===1?bancos[0].id:""),transferenciaParaId:""}});
+  const novo=()=>setEdit({novo:true,item:{id:Date.now()+Math.random(),data:verTodos||dateInCiclo(hojeLocal(),mesSel,ano)?hojeLocal():`${ano}-${String(mesSel+1).padStart(2,"0")}-15`,descricao:"",valor:0,categoriaId:"",subcategoriaId:"",bancoId:filterBanco||(bancos.length===1?bancos[0].id:""),transferenciaParaId:""}});
   const salvar=d=>{setExtrato(p=>edit.novo?[...p,d]:p.map(e=>e.id===d.id?d:e));if(edit.novo&&!verTodos)irParaMesDe([d]);setEdit(null);};
 
   const filtered=useMemo(()=>{
@@ -1115,7 +1174,7 @@ function ParceladaForm({cartoes,categorias,mesIni,anoIni,cartaoIni,anos,onSave,o
     if(!v)return setErro("Informe o valor.");
     if(n<2||n>48)return setErro("Número de parcelas entre 2 e 48.");
     if(ini>n)return setErro("A parcela inicial não pode ser maior que o total de parcelas.");
-    const grupo="parc_"+Date.now();
+    const grupo="parc_"+Date.now()+String(Math.random()).slice(2,6);
     const linhas=[];
     for(let k=ini;k<=n;k++){
       const off=k-ini;const m=(mes+off)%12;const a=ano+Math.floor((mes+off)/12);
@@ -1224,27 +1283,29 @@ function TabCartao({extrato,fatura,setFatura,categorias,cartoes,setCartoes}){
     const novos=parseCSVLines(csv).map(e=>({...e,valor:-Math.abs(e.valor),cartaoId:impCartao,mes_fatura:impMes,ano_fatura:impAno}));
     if(!novos.length){setMsg("!Nenhuma linha reconhecida. Confira se cada linha tem data, descrição e valor.");return false;}
     // Repetido só dentro da mesma fatura: parcelas de meses diferentes têm a mesma data e valor
-    const sug=criarSugestor(fatura,extrato,categorias,true),reps=marcarRepetidos(novos,fatura.filter(e=>daFatura(e)&&!e.prevista),"cartaoId");
-    const livres=fatura.filter(e=>daFatura(e)&&e.prevista);
-    const daPrevista=n=>{const i=livres.findIndex(e=>Math.abs(Math.abs(e.valor)-Math.abs(n.valor))<0.02);if(i<0)return null;const p=livres.splice(i,1)[0];return p.categoriaId?{categoriaId:p.categoriaId,subcategoriaId:p.subcategoriaId||""}:null;};
+    const sug=criarSugestor(fatura,extrato,categorias,true),ja=fatura.filter(e=>daFatura(e)&&!e.prevista),iguais=marcarRepetidos(novos,ja,"cartaoId");
+    const prevs=casarPrevistas(novos.map((n,i)=>iguais[i]?null:n),fatura.filter(e=>daFatura(e)&&e.prevista));
+    const quase=acharParecidos(novos.map((n,i)=>iguais[i]||prevs[i]?null:n),ja.filter(e=>!iguais.includes(e))),reps=iguais.map((x,i)=>x||quase[i]);
+    const daPrevista=p=>p&&p.categoriaId?{categoriaId:p.categoriaId,subcategoriaId:p.subcategoriaId||""}:null;
     setMsg("");
-    setConf({itens:novos.map((e,i)=>({e:{...e,descBanco:e.descricao},sug:!reps[i]&&daPrevista(e)||sug(e),rep:reps[i]})),ignoradas:csv.trim().split("\n").filter(l=>l.trim()).length-novos.length});
+    setConf({itens:novos.map((e,i)=>({e:{...e,descBanco:e.descricao,...(prevs[i]?{prevId:prevs[i].id}:{})},sug:daPrevista(prevs[i])||sug(e),rep:reps[i],prev:prevs[i]})),ignoradas:csv.trim().split("\n").filter(l=>l.trim()).length-novos.length});
     return true;
   };
   const handleImport=(novos,fora)=>{
-    // Parcelas previstas desta fatura que aparecem no CSV são substituídas pela linha importada (mantendo a categoria)
-    const previstas=fatura.filter(e=>e.prevista&&e.cartaoId===impCartao&&e.mes_fatura===impMes&&e.ano_fatura===impAno);
+    // A linha do banco entra no lugar da parcela prevista, mantendo o nome que você deu
     const usadas=new Set();
-    novos.forEach(n=>{
-      const m=previstas.find(e=>!usadas.has(e.id)&&Math.abs(Math.abs(e.valor)-Math.abs(n.valor))<0.02);
-      if(m){usadas.add(m.id);if(!n.categoriaId){n.categoriaId=m.categoriaId;n.subcategoriaId=m.subcategoriaId;}n.grupoParcela=m.grupoParcela;n.parcela=m.parcela;n.totalParcelas=m.totalParcelas;}
+    novos=novos.map(({prevId,...n})=>{
+      const m=prevId!==undefined&&fatura.find(e=>e.id===prevId);
+      if(!m)return n;
+      usadas.add(m.id);
+      return{...n,descricao:m.descricao||n.descricao,categoriaId:n.categoriaId||m.categoriaId||"",subcategoriaId:n.categoriaId?n.subcategoriaId:m.subcategoriaId||"",grupoParcela:m.grupoParcela,parcela:m.parcela,totalParcelas:m.totalParcelas};
     });
     setFatura(p=>[...p.filter(e=>!usadas.has(e.id)),...novos]);
     setMsg(`${novos.length} lançamentos importados para ${MONTHS[impMes]}/${impAno}!${usadas.size?` ${usadas.size} parcela${usadas.size>1?"s":""} prevista${usadas.size>1?"s":""} substituída${usadas.size>1?"s":""} pelo CSV.`:""}${fora?` ${fora} ficaram de fora.`:""}`);
     setMesSel(impMes);setAnoSel(impAno);setShowImp(false);setConf(null);
   };
 
-  const addCartao=()=>{if(!nomeC.trim())return;setCartoes(p=>[...p,{id:Date.now().toString(),nome:nomeC.trim(),banco:bancoC}]);setNomeC("");setShowNovo(false);};
+  const addCartao=()=>{if(!nomeC.trim())return;setCartoes(p=>[...p,{id:Date.now()+String(Math.random()).slice(2,6),nome:nomeC.trim(),banco:bancoC}]);setNomeC("");setShowNovo(false);};
   const remCartao=id=>{setCartoes(p=>p.filter(c=>c.id!==id));setFatura(p=>p.filter(e=>e.cartaoId!==id));};
   const rem=id=>{
     const e=fatura.find(x=>x.id===id);
@@ -1305,7 +1366,7 @@ function TabCartao({extrato,fatura,setFatura,categorias,cartoes,setCartoes}){
   const[catExpanded,setCatExpanded]=useState({});
   const toggleCatExp=id=>setCatExpanded(p=>({...p,[id]:!p[id]}));
 
-  const novo=()=>setEdit({novo:true,item:{id:Date.now(),data:hojeLocal(),descricao:"",valor:0,categoriaId:"",subcategoriaId:"",cartaoId:cartaoSel!=="todos"?cartaoSel:(cartoes.length===1?cartoes[0].id:""),mes_fatura:mesSel,ano_fatura:anoSel}});
+  const novo=()=>setEdit({novo:true,item:{id:Date.now()+Math.random(),data:hojeLocal(),descricao:"",valor:0,categoriaId:"",subcategoriaId:"",cartaoId:cartaoSel!=="todos"?cartaoSel:(cartoes.length===1?cartoes[0].id:""),mes_fatura:mesSel,ano_fatura:anoSel}});
   const nomeCartao=id=>cartoes.find(c=>c.id===id)?.nome||"Sem cartão";
   const maxCat=Math.max(...resumoCat.map(c=>c.total),1);
   const filtrado=filterCat||cartaoSel!=="todos"||busca;
@@ -1371,9 +1432,9 @@ function TabCadastro({categorias,setCategorias,bancos,setBancos,allData,restore}
   const[nomeBanco,setNomeBanco]=useState(""),[ bancoBanco,setBancoBanco]=useState("Nubank");
   const[saldoIni,setSaldoIni]=useState(""),[ dataIni,setDataIni]=useState(new Date().toISOString().split("T")[0]);
   const CORES=["#D96B8A","#F4A7BC","#9B7EC8","#5A9E7C","#C9924A","#56CCF2","#D96B6B","#B8969F","#7DBFAD","#E8A598"];
-  const addCat=()=>{if(!nome.trim())return;setCategorias(p=>[...p,{id:Date.now().toString(),nome:nome.trim(),tipo,cor}]);setNome("");};
+  const addCat=()=>{if(!nome.trim())return;setCategorias(p=>[...p,{id:Date.now()+String(Math.random()).slice(2,6),nome:nome.trim(),tipo,cor}]);setNome("");};
   const remCat=id=>window.confirm("Remover esta categoria? Os lançamentos dela ficam sem categoria válida.")&&setCategorias(p=>p.filter(c=>c.id!==id));
-  const addBanco=()=>{if(!nomeBanco.trim())return;setBancos(p=>[...p,{id:Date.now().toString(),nome:nomeBanco.trim(),banco:bancoBanco,saldoInicial:parseNum(saldoIni),dataInicial:dataIni}]);setNomeBanco("");setSaldoIni("");};
+  const addBanco=()=>{if(!nomeBanco.trim())return;setBancos(p=>[...p,{id:Date.now()+String(Math.random()).slice(2,6),nome:nomeBanco.trim(),banco:bancoBanco,saldoInicial:parseNum(saldoIni),dataInicial:dataIni}]);setNomeBanco("");setSaldoIni("");};
   const remBanco=id=>window.confirm("Remover esta conta? Os lançamentos dela continuam no extrato, mas sem conta.")&&setBancos(p=>p.filter(b=>b.id!==id));
   const updBanco=(id,f,v)=>setBancos(p=>p.map(b=>b.id===id?{...b,[f]:f==="saldoInicial"?parseNum(v):v}:b));
   const fileRef=useRef(null);
@@ -1491,7 +1552,7 @@ function SubcatAdder({catId,setCategorias}){
   const[nome,setNome]=useState("");
   const add=()=>{
     if(!nome.trim())return;
-    setCategorias(p=>p.map(c=>c.id===catId?{...c,subcategorias:[...(c.subcategorias||[]),{id:Date.now().toString(),nome:nome.trim()}]}:c));
+    setCategorias(p=>p.map(c=>c.id===catId?{...c,subcategorias:[...(c.subcategorias||[]),{id:Date.now()+String(Math.random()).slice(2,6),nome:nome.trim()}]}:c));
     setNome("");setShow(false);
   };
   if(!show)return(<button onClick={()=>setShow(true)} style={{background:C.accentPale,border:`1px solid ${C.accentLight}`,borderRadius:8,color:C.accent,cursor:"pointer",fontSize:12.5,padding:"2px 8px",fontWeight:700}}>+ sub</button>);
@@ -1525,7 +1586,7 @@ function App({user}){
   const[mesSel,setMesSel]=useState(()=>cicloAtual().mi);
   const[ano,setAno]=useState(()=>cicloAtual().ano);
   const[erroCarga,setErroCarga]=useState("");
-  const payloadRef=useRef(null);
+  const payloadRef=useRef(null),baseRef=useRef(null),syncRef=useRef(null);
 
   // Calcula saldo atual de cada banco
   // Regras:
@@ -1578,6 +1639,7 @@ function App({user}){
       if(d.invest)setInvest(d.invest);
     };
     loadAll().then(cloud=>{
+      baseRef.current=cloud;
       // Se a nuvem veio vazia mas existe backup local com dados, recupera do backup
       const src=(!hasData(cloud)&&hasData(local))?local:cloud;
       apply(src);
@@ -1595,19 +1657,42 @@ function App({user}){
     const payload={categorias,bancos,cartoes,extrato,fatura,orcData,invest};
     payloadRef.current=payload;
     saveLocal(payload);
+    clearTimeout(saveTimer.current);saveTimer.current=null;
+    if(igual(payload,baseRef.current)){if(!syncRef.current)setSyncStatus("ok");return;} // nada novo para gravar
     setSyncStatus("salvando");
-    clearTimeout(saveTimer.current);
-    saveTimer.current=setTimeout(()=>{
-      saveAll(payload).then(()=>setSyncStatus("ok")).catch(()=>setSyncStatus("erro"));
-    },1200);
+    saveTimer.current=setTimeout(salvar,1200);
   },[categorias,bancos,cartoes,extrato,fatura,orcData,invest,loaded]);
+
+  // Uma sincronização por vez: junta com a nuvem, grava se precisar e traz para a tela o que veio de outro aparelho
+  const sincronizar=()=>{
+    if(!payloadRef.current)return Promise.resolve();
+    if(!syncRef.current)syncRef.current=(async()=>{
+      for(let i=0;i<5;i++){
+        const aqui=payloadRef.current,final=await syncAll(baseRef.current,aqui);
+        baseRef.current=final;
+        const agora=payloadRef.current,tela=juntar3(aqui,agora,final); // inclui o que foi digitado durante a gravação
+        if(!igual(tela,agora)){payloadRef.current=tela;restoreBackup(tela);}
+        if(igual(tela,final))return;
+      }
+    })().finally(()=>{syncRef.current=null;});
+    return syncRef.current;
+  };
+  const salvar=()=>{clearTimeout(saveTimer.current);saveTimer.current=null;return sincronizar().then(()=>setSyncStatus("ok")).catch(()=>{setSyncStatus("erro");clearTimeout(saveTimer.current);saveTimer.current=setTimeout(salvar,15000);});};
+  const salvarRef=useRef(null);salvarRef.current=salvar;
+  useEffect(()=>{
+    if(!loaded)return;
+    const parar=window._fbWatch(d=>{if(!igual(d,baseRef.current)&&!saveTimer.current)salvarRef.current();});
+    const ver=()=>{if(document.visibilityState==="visible"||saveTimer.current)salvarRef.current();},rede=()=>salvarRef.current();
+    document.addEventListener("visibilitychange",ver);window.addEventListener("online",rede);
+    return()=>{parar();clearTimeout(saveTimer.current);document.removeEventListener("visibilitychange",ver);window.removeEventListener("online",rede);};
+  },[loaded]);
 
   const orcamentos={data:orcData,update:(k,v)=>setOrcData(p=>({...p,[k]:v})),aplicar:f=>setOrcData(p=>({...p,...f(p)}))};
   const sair=async()=>{
     // garante que a última edição foi salva antes de sair
     if(loaded&&syncStatus!=="ok"){
       clearTimeout(saveTimer.current);
-      try{await saveAll(payloadRef.current);}
+      try{await sincronizar();}
       catch(e){setSyncStatus("erro");if(!window.confirm("Suas últimas alterações não foram salvas na nuvem. Sair mesmo assim?"))return;}
     }
     window._fbSair();
