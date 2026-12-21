@@ -57,7 +57,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&display=swap" rel="stylesheet"/>
 <style>
 /* Layout: cabeçalho com abas (menu inferior no celular); cada tela é uma coluna de cartões brancos sobre fundo rosado, com o número principal primeiro */
-:root{--bg:#FBF6F7;--surface:#FFFFFF;--alt:#FCF8F9;--line:#EEE2E6;--ink:#2E2126;--mid:#5F4D54;--muted:#7E6870;--accent:#B23E64;--soft:#FAEBF0;--rec:#3676B8;--desp:#C4476E;--ok:#1B7564;--bad:#B3372F;color-scheme:light}
+:root{--bg:#FBF6F7;--surface:#FFFFFF;--alt:#FCF8F9;--line:#EEE2E6;--ink:#2E2126;--mid:#5F4D54;--muted:#7E6870;--accent:#B23E64;--soft:#FAEBF0;--rec:#3676B8;--desp:#C4476E;--inv:#C08A1C;--ok:#1B7564;--bad:#B3372F;color-scheme:light}
 *{box-sizing:border-box;margin:0;padding:0}
 body{background:var(--bg);color:var(--ink);font-family:'Figtree',system-ui,sans-serif;font-size:14px;line-height:1.45;-webkit-font-smoothing:antialiased}
 input,select,textarea,button{font-family:inherit;color:inherit}
@@ -248,6 +248,7 @@ dialog::backdrop{background:rgba(46,33,38,.38)}
 .so-m{display:none}
 @media (max-width:760px){.so-m{display:inline}.so-d{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}}
 @media (min-width:761px) and (max-width:960px){.nav button{padding:9px 8px}.nav{gap:0}}
+@media (max-width:760px){.ano td,.ano th{font-size:12px;padding-left:4px}.ano td:first-child{padding-left:0}}
 </style>
 </head>
 <body>
@@ -443,13 +444,35 @@ function BarrasCat({itens,comPrevisto}){
 // Junta as menores em "Outras" para a lista não ficar longa
 const comOutras=(itens,n)=>{if(itens.length<=n)return itens;const r=itens.slice(n-1);return[...itens.slice(0,n-1),{id:"__outras",nome:`Outras (${r.length})`,real:r.reduce((s,i)=>s+i.real,0),prev:r.reduce((s,i)=>s+(i.prev||0),0)}];};
 // Números do mês, usados no Início e no Mensal (só extrato, sem transferências)
-const resumoMes=(extrato,categorias,orc,mi,ano)=>{
+// Investimento não é gasto: vira um tipo próprio, com resgate (entrada) abatendo do aporte (saída).
+const resumoMes=(extrato,categorias,orc,mi,ano,invId)=>{
   const l=semTransf(extrato).filter(e=>dateInCiclo(e.data,mi,ano));
-  const cats=categorias.map(c=>({id:c.id,nome:c.nome,tipo:c.tipo,real:l.filter(e=>e.categoriaId===c.id).reduce((s,e)=>s+Math.abs(e.valor),0),
+  const cats=categorias.map(c=>({id:c.id,nome:c.nome,tipo:c.id===invId?"invest":c.tipo,real:l.filter(e=>e.categoriaId===c.id).reduce((s,e)=>s+(c.id===invId?-e.valor:Math.abs(e.valor)),0),
     prev:(orc[keyOrc(mi,ano,c.id)]||0)+(c.subcategorias||[]).reduce((s,x)=>s+(orc[keyOrc(mi,ano,c.id,x.id)]||0),0)}));
   const t=(tp,k)=>cats.filter(c=>c.tipo===tp).reduce((s,c)=>s+c[k],0);
-  return{lanc:l,cats,recReal:t("receita","real"),recPrev:t("receita","prev"),despReal:t("despesa","real"),despPrev:t("despesa","prev"),semCat:l.filter(e=>!categorias.some(c=>c.id===e.categoriaId))};
+  return{lanc:l,cats,recReal:t("receita","real"),recPrev:t("receita","prev"),despReal:t("despesa","real"),despPrev:t("despesa","prev"),invReal:t("invest","real"),invPrev:t("invest","prev"),semCat:l.filter(e=>!categorias.some(c=>c.id===e.categoriaId))};
 };
+// Abre o pagamento da fatura (extrato) nas categorias das compras (aba Cartão) do mesmo mês.
+// O total continua sendo o que saiu da conta: as compras só redistribuem esse valor.
+// Abre apenas os cartões cuja fatura cabe no que foi pago; o que não tem compra cadastrada fica em "sem".
+const catCartao=categorias=>categorias.find(c=>c.tipo==="despesa"&&semAcento(c.nome).trim().startsWith("cartao"));
+const abrirFatura=(extrato,fatura,categorias,mi,ano,invId)=>{
+  const cc=catCartao(categorias);if(!cc)return null;
+  const abs=l=>l.reduce((s,e)=>s+Math.abs(e.valor||0),0);
+  const pago=abs(extrato.filter(e=>e.categoriaId===cc.id&&dateInCiclo(e.data,mi,ano)));
+  if(!(pago>0))return null;
+  const por={};fatura.forEach(e=>{if(e.mes_fatura===mi&&e.ano_fatura===ano)(por[e.cartaoId]=por[e.cartaoId]||[]).push(e);});
+  const grupos=Object.values(por).slice(0,12);let soma=0,itens=[];
+  for(let m=1;m<1<<grupos.length;m++){const l=grupos.filter((_,i)=>m>>i&1).flat(),t=abs(l);if(t<=pago+1&&t>soma){soma=t;itens=l;}}
+  if(!itens.length)return null;
+  const dist={};let sem=0;
+  itens.forEach(e=>{const c=categorias.find(x=>x.id===e.categoriaId),v=Math.abs(e.valor||0);if(!c||c.tipo!=="despesa"||c.id===cc.id||c.id===invId)sem+=v;else dist[c.id]=(dist[c.id]||0)+v;});
+  const resto=pago-soma,maior=Object.keys(dist).sort((a,b)=>dist[b]-dist[a])[0];
+  if(Math.abs(resto)<1&&maior)dist[maior]+=resto;else sem+=resto; // diferença de centavos não vira linha própria
+  return{ccId:cc.id,pago,dist,sem:Math.abs(sem)<.005?0:sem};
+};
+const comFatura=(cats,ab)=>ab?cats.map(c=>c.id===ab.ccId?{...c,nome:"Cartão sem detalhe",real:c.real-ab.pago+ab.sem}:{...c,real:c.real+(ab.dist[c.id]||0)}):cats;
+const VerFatura=({aberta,set})=>(<div className="seg">{[[true,"Fatura aberta"],[false,"Em bloco"]].map(([v,l])=><button key={l} aria-pressed={aberta===v} onClick={()=>set(v)}>{l}</button>)}</div>);
 
 // Categoria + subcategoria; quem usa zera a subcategoria ao trocar a categoria
 const CatSelect=({catId,subId,onCat,onSub,categorias,tipoFiltro,ocultaTransf})=>{
@@ -468,13 +491,15 @@ const CatSelect=({catId,subId,onCat,onSub,categorias,tipoFiltro,ocultaTransf})=>
 const Valor=({v})=><span className={"val num "+(v>0?"rec":"")}>{v>0?"+ ":v<0?"− ":""}{fmt(Math.abs(v||0))}</span>;
 
 // ── INÍCIO — resumo do mês ───────────────────────────────────────────────────
-function TabInicio({extrato,fatura,categorias,cartoes,orc,mesSel,ano,irPara,saldoTotal,setTab}){
-  const r=resumoMes(extrato,categorias,orc,mesSel,ano);
+function TabInicio({extrato,fatura,categorias,cartoes,orc,mesSel,ano,irPara,saldoTotal,setTab,invId}){
+  const[aberta,setAberta]=useState(true);
+  const r=resumoMes(extrato,categorias,orc,mesSel,ano,invId),ab=abrirFatura(extrato,fatura,categorias,mesSel,ano,invId);
+  const sobra=r.recReal-r.despReal;
   const{start,end}=getCiclo(mesSel,ano);
   const at=cicloAtual(),ehAtual=at.mi===mesSel&&at.ano===ano;
   const dias=ehAtual?Math.max(1,Math.round((end-new Date().setHours(12,0,0,0))/864e5)+1):0;
   const resta=r.despPrev-r.despReal,pct=r.despPrev>0?r.despReal/r.despPrev*100:0;
-  const desp=comOutras(r.cats.filter(c=>c.tipo==="despesa"&&(c.real>0||c.prev>0)).sort((a,b)=>b.real-a.real||b.prev-a.prev),8);
+  const desp=comOutras((aberta?comFatura(r.cats,ab):r.cats).filter(c=>c.tipo==="despesa"&&(c.real>0||c.prev>0)).sort((a,b)=>b.real-a.real||b.prev-a.prev),8);
   const fats=[0,1,2].map(d=>{
     const ref=ano*12+mesSel+d,m=ref%12,a=Math.floor(ref/12);
     const l=fatura.filter(e=>e.mes_fatura===m&&e.ano_fatura===a),soma=x=>x.reduce((s,e)=>s+Math.abs(e.valor),0);
@@ -503,14 +528,17 @@ function TabInicio({extrato,fatura,categorias,cartoes,orc,mesSel,ano,irPara,sald
         </div>}
         <div className="stats" style={{gridTemplateColumns:"1fr 1fr"}}>
           <Stat label="Receitas" value={fmt(r.recReal)} sub={r.recPrev>0?`de ${fmt(r.recPrev)} previstos`:null}/>
+          <Stat label={sobra>=0?"Sobrou":"Faltou"} value={fmt(Math.abs(sobra))} cls={sobra<0?"neg":""} sub="receitas menos gastos"/>
+          <Stat label="Investido" value={fmt(r.invReal)} sub={r.invPrev>0?`de ${fmt(r.invPrev)} previstos`:"não conta como gasto"}/>
           <Stat label="Saldo nas contas" value={fmt(saldoTotal)} cls={saldoTotal<0?"neg":""} sub="hoje, em todas as contas"/>
         </div>
       </div>
     </section>
     <div className="two">
       <Card>
-        <div className="card-h"><h2>Gastos por categoria</h2>{desp.some(d=>d.prev>0)&&<div className="key"><span><i style={{background:"var(--desp)"}}/>Gasto</span><span><u/>Previsto</span></div>}</div>
-        {desp.length?<BarrasCat itens={desp} comPrevisto/>:<div className="empty">Nenhum gasto lançado neste ciclo.</div>}
+        <div className="card-h"><h2>Gastos por categoria</h2>{ab&&<VerFatura aberta={aberta} set={setAberta}/>}{!(ab&&aberta)&&desp.some(d=>d.prev>0)&&<div className="key"><span><i style={{background:"var(--desp)"}}/>Gasto</span><span><u/>Previsto</span></div>}</div>
+        {ab&&aberta&&<p className="muted" style={{fontSize:13,marginBottom:14}}>As compras do cartão estão somadas em cada categoria. Para comparar com o previsto, escolha "Em bloco".</p>}
+        {desp.length?<BarrasCat itens={desp} comPrevisto={!(ab&&aberta)}/>:<div className="empty">Nenhum gasto lançado neste ciclo.</div>}
       </Card>
       <div className="col">
         <Card>
@@ -538,47 +566,50 @@ const SeletorAno=({ano,setAno,anos})=>(<div className="seg">{anos.map(a=>(<butto
 const tetoEixo=v=>{const p=10**Math.floor(Math.log10(v));return[1,2,4,6,8,10].map(k=>k*p).find(x=>x>=v);};
 const eixo=v=>v>=1000?`${(v/1000).toLocaleString("pt-BR",{maximumFractionDigits:1})} mil`:v.toLocaleString("pt-BR");
 
-function TabAnual({extrato,categorias,saldoTotal,calcSaldoBanco,bancos,ano,setAno,anos,abrirMes}){
+function TabAnual({extrato,fatura,invId,categorias,saldoTotal,calcSaldoBanco,bancos,ano,setAno,anos,abrirMes}){
   const[foco,setFoco]=useState(null);
+  const[aberta,setAberta]=useState(true);
   const meses=MONTHS.map((nome,mi)=>{
     const ext=semTransf(extrato.filter(e=>dateInCiclo(e.data,mi,ano)));
     const receitas=ext.filter(e=>categorias.find(c=>c.id===e.categoriaId)?.tipo==="receita").reduce((s,e)=>s+Math.abs(e.valor),0);
-    const despesas=ext.filter(e=>{const c=categorias.find(c=>c.id===e.categoriaId);return!c||c.tipo==="despesa";}).reduce((s,e)=>s+Math.abs(e.valor),0);
-    return{nome,mi,receitas,despesas,saldo:receitas-despesas};
+    const investido=ext.filter(e=>e.categoriaId===invId).reduce((s,e)=>s-e.valor,0);
+    const despesas=ext.filter(e=>{if(e.categoriaId===invId)return false;const c=categorias.find(c=>c.id===e.categoriaId);return!c||c.tipo==="despesa";}).reduce((s,e)=>s+Math.abs(e.valor),0);
+    return{nome,mi,receitas,despesas,investido,saldo:receitas-despesas};
   });
-  const totalR=meses.reduce((s,m)=>s+m.receitas,0),totalD=meses.reduce((s,m)=>s+m.despesas,0),res=totalR-totalD;
+  const totalR=meses.reduce((s,m)=>s+m.receitas,0),totalD=meses.reduce((s,m)=>s+m.despesas,0),totalI=meses.reduce((s,m)=>s+m.investido,0),res=totalR-totalD,folga=res-totalI;
+  const abs12=MONTHS.map((_,mi)=>abrirFatura(extrato,fatura,categorias,mi,ano,invId)).filter(Boolean),temAb=abs12.length>0;
   const doAno=semTransf(extrato).filter(e=>cicloDaData(e.data)?.ano===ano);
-  const cats=comOutras(categorias.filter(c=>c.tipo==="despesa").map(c=>({id:c.id,nome:c.nome,real:doAno.filter(e=>e.categoriaId===c.id).reduce((s,e)=>s+Math.abs(e.valor),0)})).filter(c=>c.real>0).sort((a,b)=>b.real-a.real),10);
-  const vazio=!totalR&&!totalD;
-  const teto=tetoEixo(Math.max(...meses.map(m=>Math.max(m.receitas,m.despesas)),1));
+  const cats=comOutras((aberta?abs12:[]).reduce(comFatura,categorias.filter(c=>c.tipo==="despesa"&&c.id!==invId).map(c=>({id:c.id,nome:c.nome,real:doAno.filter(e=>e.categoriaId===c.id).reduce((s,e)=>s+Math.abs(e.valor),0)}))).filter(c=>c.real>.005).sort((a,b)=>b.real-a.real),10);
+  const vazio=!totalR&&!totalD&&!totalI;
+  const teto=tetoEixo(Math.max(...meses.map(m=>Math.max(m.receitas,m.despesas,m.investido)),1));
   const alt=v=>v>0?`max(3px,${v/teto*100}%)`:0;
   const f=foco===null?null:meses[foco];
   return(<>
     <div className="head"><h1>Ano de {ano}</h1><SeletorAno ano={ano} setAno={setAno} anos={anos}/></div>
     <Card><div className="stats">
-      <Stat label="Receitas" value={fmt(totalR)}/><Stat label="Despesas" value={fmt(totalD)}/>
-      <Stat label="Resultado" value={fmt(res)} cls={res<0?"neg":vazio?"":"pos"} sub={vazio?null:res>=0?"Sobrou no ano":"Faltou no ano"}/>
-      <Stat label="Saldo nas contas" value={fmt(saldoTotal)} cls={saldoTotal<0?"neg":""} sub="hoje"/>
+      <Stat label="Ganhou" value={fmt(totalR)}/><Stat label="Gastou" value={fmt(totalD)} sub={vazio?null:"sem contar investimentos"}/>
+      <Stat label={res>=0?"Sobrou":"Faltou"} value={fmt(Math.abs(res))} cls={res<0?"neg":vazio?"":"pos"} sub={vazio?null:"antes de investir"}/>
+      <Stat label="Investiu" value={fmt(totalI)} sub={!totalI?null:folga>=0?`${fmt(folga)} ficaram na conta`:`${fmt(-folga)} a mais do que sobrou`}/>
     </div></Card>
     <Card>
-      <div className="card-h"><h2>Receitas e despesas por mês</h2><div className="key"><span><i style={{background:"var(--rec)"}}/>Receitas</span><span><i style={{background:"var(--desp)"}}/>Despesas</span></div></div>
+      <div className="card-h"><h2>Mês a mês</h2><div className="key"><span><i style={{background:"var(--rec)"}}/>Ganhou</span><span><i style={{background:"var(--desp)"}}/>Gastou</span><span><i style={{background:"var(--inv)"}}/>Investiu</span></div></div>
       {vazio?<div className="empty">Nenhum lançamento em {ano}.</div>:<>
         <div className="plot" onMouseLeave={()=>setFoco(null)}>
           {[1,.75,.5,.25,0].map(k=><div key={k} className="grid" style={{bottom:`${k*100}%`,borderTopColor:k?undefined:"transparent"}}><span className="num">{eixo(teto*k)}</span></div>)}
-          <div className="cols">{meses.map(m=>(<button key={m.mi} className={foco===m.mi?"on":""} aria-label={`${m.nome}: receitas ${fmt(m.receitas)}, despesas ${fmt(m.despesas)}, resultado ${fmt(m.saldo)}`} onMouseEnter={()=>setFoco(m.mi)} onFocus={()=>setFoco(m.mi)} onBlur={()=>setFoco(null)} onClick={()=>setFoco(m.mi)}><i style={{height:alt(m.receitas),background:"var(--rec)"}}/><i style={{height:alt(m.despesas),background:"var(--desp)"}}/></button>))}</div>
-          {f&&<div className="tip num" style={{left:`clamp(70px,${(foco+.5)/12*100}%,calc(100% - 90px))`}}><b>{f.nome}</b><div><span>Receitas</span><span>{fmt(f.receitas)}</span></div><div><span>Despesas</span><span>{fmt(f.despesas)}</span></div><div><span>Resultado</span><span>{fmt(f.saldo)}</span></div></div>}
+          <div className="cols">{meses.map(m=>(<button key={m.mi} className={foco===m.mi?"on":""} aria-label={`${m.nome}: ganhou ${fmt(m.receitas)}, gastou ${fmt(m.despesas)}, investiu ${fmt(m.investido)}`} onMouseEnter={()=>setFoco(m.mi)} onFocus={()=>setFoco(m.mi)} onBlur={()=>setFoco(null)} onClick={()=>setFoco(m.mi)}><i style={{height:alt(m.receitas),background:"var(--rec)"}}/><i style={{height:alt(m.despesas),background:"var(--desp)"}}/><i style={{height:alt(m.investido),background:"var(--inv)"}}/></button>))}</div>
+          {f&&<div className="tip num" style={{left:`clamp(70px,${(foco+.5)/12*100}%,calc(100% - 90px))`}}><b>{f.nome}</b><div><span>Ganhou</span><span>{fmt(f.receitas)}</span></div><div><span>Gastou</span><span>{fmt(f.despesas)}</span></div><div><span>{f.saldo>=0?"Sobrou":"Faltou"}</span><span>{fmt(Math.abs(f.saldo))}</span></div><div><span>Investiu</span><span>{fmt(f.investido)}</span></div></div>}
         </div>
         <div className="xax" aria-hidden="true">{MONTHS.map(m=><span key={m}>{m.slice(0,3)}</span>)}</div>
       </>}
     </Card>
     <div className="two">
       <Card><div className="card-h"><h2>Resumo por mês</h2></div>
-        <table><thead><tr><th>Mês</th><th>Receitas</th><th>Despesas</th><th>Resultado</th></tr></thead>
-        <tbody>{meses.map(m=>(<tr key={m.mi} className="tr-go"><td><button className="link" onClick={()=>abrirMes(m.mi)}>{m.nome}</button></td><td className="num">{fmtNum(m.receitas)}</td><td className="num">{fmtNum(m.despesas)}</td><td className={"num "+(m.saldo<0?"neg":m.saldo>0?"pos":"muted")} style={{fontWeight:600}}>{fmtNum(m.saldo)}</td></tr>))}</tbody></table>
+        <table className="ano"><thead><tr><th>Mês</th><th>Ganhou</th><th>Gastou</th><th>Sobrou</th><th>Investiu</th></tr></thead>
+        <tbody>{meses.map(m=>(<tr key={m.mi} className="tr-go"><td><button className="link" onClick={()=>abrirMes(m.mi)}>{m.nome}</button></td><td className="num">{fmtNum(m.receitas)}</td><td className="num">{fmtNum(m.despesas)}</td><td className={"num "+(m.saldo<0?"neg":m.saldo>0?"pos":"muted")} style={{fontWeight:600}}>{fmtNum(m.saldo)}</td><td className="num">{fmtNum(m.investido)}</td></tr>))}</tbody></table>
       </Card>
       <div className="col">
-        {cats.length>0&&<Card><div className="card-h"><h2>Gastos do ano por categoria</h2></div><BarrasCat itens={cats}/></Card>}
-        {bancos.length>0&&<Card><div className="card-h"><h2>Contas</h2></div><div className="bars">{bancos.map(b=>{const sal=calcSaldoBanco[b.id]||0;return(<div key={b.id} style={{display:"flex",justifyContent:"space-between",gap:12}}><div><b style={{fontWeight:600}}>{b.nome}</b><div className="muted" style={{fontSize:13}}>Saldo inicial {fmt(b.saldoInicial||0)}</div></div><strong className={"num "+(sal<0?"neg":"")}>{fmt(sal)}</strong></div>);})}</div></Card>}
+        {cats.length>0&&<Card><div className="card-h"><h2>Gastos do ano por categoria</h2>{temAb&&<VerFatura aberta={aberta} set={setAberta}/>}</div><BarrasCat itens={cats}/></Card>}
+        {bancos.length>0&&<Card><div className="card-h"><h2>Contas</h2><p className="num">Total {fmt(saldoTotal)}</p></div><div className="bars">{bancos.map(b=>{const sal=calcSaldoBanco[b.id]||0;return(<div key={b.id} style={{display:"flex",justifyContent:"space-between",gap:12}}><div><b style={{fontWeight:600}}>{b.nome}</b><div className="muted" style={{fontSize:13}}>Saldo inicial {fmt(b.saldoInicial||0)}</div></div><strong className={"num "+(sal<0?"neg":"")}>{fmt(sal)}</strong></div>);})}</div></Card>}
       </div>
     </div>
   </>);
@@ -651,37 +682,38 @@ function Planejador({orc,aplicar,extrato,categorias,mesSel,ano,anos,irPara,onClo
   </Card>);
 }
 
-function TabMensal({extrato,orcamentos,categorias,mesSel,setMesSel,ano,setAno,anos,planejar,setPlanejar}){
+function TabMensal({extrato,orcamentos,categorias,mesSel,setMesSel,ano,setAno,anos,planejar,setPlanejar,fatura,invId}){
   const orc=orcamentos.data,upd=orcamentos.update;
   const{start,end}=getCiclo(mesSel,ano);
-  const r=resumoMes(extrato,categorias,orc,mesSel,ano);
+  const r=resumoMes(extrato,categorias,orc,mesSel,ano,invId),abF=abrirFatura(extrato,fatura,categorias,mesSel,ano,invId);
   const[expanded,setExpanded]=useState({});
   const comSubs=categorias.filter(c=>(c.subcategorias||[]).length>0);
   const todasAbertas=comSubs.length>0&&comSubs.every(c=>expanded[c.id]);
-  const somaSub=(cid,f)=>r.lanc.filter(e=>e.categoriaId===cid&&f(e.subcategoriaId)).reduce((s,e)=>s+Math.abs(e.valor),0);
+  const somaSub=(cid,f)=>r.lanc.filter(e=>e.categoriaId===cid&&f(e.subcategoriaId)).reduce((s,e)=>s+(cid===invId?-e.valor:Math.abs(e.valor)),0);
   const difR=r.recReal-r.despReal,difP=r.recPrev-r.despPrev;
   const ir=(m,a)=>{setMesSel(m);setAno(a);};
-  const linha=({key,nome,cor,sub,chave,prev,real,tipo,abre,aberto})=>{
+  const linha=({key,nome,cor,sub,chave,prev,real,tipo,abre,aberto,soReal})=>{
     const dif=tipo==="despesa"?prev-real:real-prev,rot=tipo==="despesa"?"Resta":"Diferença";
     const Nome=abre?"button":"div";
     return(<div className={"orow"+(sub?" sub":"")} key={key}>
       <Nome className="o-n" {...(abre?{onClick:abre,"aria-expanded":!!aberto}:{})}>{cor&&<i style={{background:cor}}/>}<span>{nome}</span>{abre&&<Icone n="baixo" t={16} className={"chev"+(aberto?" open":"")}/>}</Nome>
-      <div className="r"><span className="lb">Previsto</span>{chave?<OrcInput orcKey={chave} prev={prev} upd={upd}/>:<span className="num" title="Soma das subcategorias">{fmtNum(prev)}</span>}</div>
+      <div className="r"><span className="lb">Previsto</span>{chave?<OrcInput orcKey={chave} prev={prev} upd={upd}/>:soReal?<span className="muted">–</span>:<span className="num" title="Soma das subcategorias">{fmtNum(prev)}</span>}</div>
       <div className="r"><span className="lb">Real</span><span className="num" style={{fontWeight:600}}>{fmtNum(real)}</span></div>
       <div className="r"><span className="lb">{rot}</span>{prev?<span className={"num "+(dif<0?"neg":dif>0?"pos":"muted")} style={{fontWeight:600}}>{fmtNum(dif)}</span>:<span className="muted" title="Sem previsto">–</span>}</div>
-      <div className="o-bar"><ProgressBar value={real} max={prev} color={tipo==="despesa"?"var(--desp)":"var(--rec)"} semTeto={tipo==="receita"}/></div>
+      <div className="o-bar">{!soReal&&<ProgressBar value={real} max={prev} color={tipo==="despesa"?"var(--desp)":tipo==="invest"?"var(--inv)":"var(--rec)"} semTeto={tipo!=="despesa"}/>}</div>
     </div>);
   };
   const grupo=(tipo,titulo)=>{
     const cats=r.cats.filter(c=>c.tipo===tipo),d=tipo==="despesa";
     return(<Card>
-      <div className="card-h"><h2>{titulo}</h2><p className="num">{fmt(d?r.despReal:r.recReal)} de {fmt(d?r.despPrev:r.recPrev)}</p></div>
+      <div className="card-h"><h2>{titulo}</h2><p className="num">{fmt(d?r.despReal:tipo==="invest"?r.invReal:r.recReal)} de {fmt(d?r.despPrev:tipo==="invest"?r.invPrev:r.recPrev)}</p></div>
       {cats.length===0?<div className="empty">Nenhuma categoria. Crie uma em Cadastro.</div>:<>
-        <div className="orow ohead"><span>Categoria</span><span className="r">Previsto</span><span className="r">Real</span><span className="r">{d?"Resta":"Diferença"}</span><span>{d?"Usado":"Recebido"}</span></div>
+        <div className="orow ohead"><span>Categoria</span><span className="r">Previsto</span><span className="r">Real</span><span className="r">{d?"Resta":"Diferença"}</span><span>{d?"Usado":tipo==="invest"?"Investido":"Recebido"}</span></div>
         {cats.map(c=>{
           const o=categorias.find(x=>x.id===c.id),subs=o.subcategorias||[],ab=expanded[c.id],kc=keyOrc(mesSel,ano,c.id);
           return(<React.Fragment key={c.id}>
-            {linha({key:c.id,nome:c.nome,cor:o.cor,prev:c.prev,real:c.real,tipo,chave:subs.length?null:kc,abre:subs.length?()=>setExpanded(p=>({...p,[c.id]:!p[c.id]})):null,aberto:ab})}
+            {linha({key:c.id,nome:c.nome,cor:o.cor,prev:c.prev,real:c.real,tipo,chave:subs.length?null:kc,abre:subs.length||abF?.ccId===c.id?()=>setExpanded(p=>({...p,[c.id]:!p[c.id]})):null,aberto:ab})}
+            {ab&&abF?.ccId===c.id&&[...Object.entries(abF.dist).map(([id,v])=>[id,categorias.find(x=>x.id===id)?.nome,v]).sort((x,y)=>y[2]-x[2]),...(abF.sem?[["sem","Sem compra detalhada",abF.sem]]:[])].map(([id,nome,v])=>linha({key:"f_"+id,nome,sub:true,real:v,prev:0,tipo,soReal:true}))}
             {ab&&subs.map(s=>{const k=keyOrc(mesSel,ano,c.id,s.id);return linha({key:s.id,nome:s.nome,sub:true,chave:k,prev:orc[k]||0,real:somaSub(c.id,x=>x===s.id),tipo});})}
             {ab&&subs.length>0&&linha({key:c.id+"_sem",nome:"Sem subcategoria",sub:true,chave:kc,prev:orc[kc]||0,real:somaSub(c.id,x=>!subs.some(s=>s.id===x)),tipo})}
           </React.Fragment>);
@@ -696,11 +728,13 @@ function TabMensal({extrato,orcamentos,categorias,mesSel,setMesSel,ano,setAno,an
     {planejar&&<Planejador orc={orc} aplicar={orcamentos.aplicar} extrato={extrato} categorias={categorias} mesSel={mesSel} ano={ano} anos={anos} irPara={ir} onClose={()=>setPlanejar(false)}/>}
     <Card><div className="stats">
       <Stat label="Receitas" value={fmt(r.recReal)} sub={`Previsto ${fmt(r.recPrev)}`}/>
-      <Stat label="Despesas" value={fmt(r.despReal)} sub={`Previsto ${fmt(r.despPrev)}`}/>
-      <Stat label={difR>=0?"Sobrou":"Faltou"} value={fmt(Math.abs(difR))} cls={difR<0?"neg":difR>0?"pos":""} sub={`Previsto ${fmt(difP)}`}/>
+      <Stat label="Gastos" value={fmt(r.despReal)} sub={`Previsto ${fmt(r.despPrev)}`}/>
+      <Stat label={difR>=0?"Sobrou":"Faltou"} value={fmt(Math.abs(difR))} cls={difR<0?"neg":difR>0?"pos":""} sub={`Previsto ${fmt(difP)}, antes de investir`}/>
+      <Stat label="Investido" value={fmt(r.invReal)} sub={`Previsto ${fmt(r.invPrev)}`}/>
     </div></Card>
     <div className="head"><p>Ciclo de {start.toLocaleDateString("pt-BR")} a {end.toLocaleDateString("pt-BR")}</p>{comSubs.length>0&&<button className="link" onClick={()=>setExpanded(todasAbertas?{}:Object.fromEntries(comSubs.map(c=>[c.id,true])))}>{todasAbertas?"Recolher subcategorias":"Mostrar subcategorias"}</button>}</div>
-    {grupo("despesa","Despesas")}
+    {grupo("despesa","Gastos")}
+    {invId&&grupo("invest","Investimentos")}
     {grupo("receita","Receitas")}
   </>);
 }
@@ -941,7 +975,7 @@ function TabInvest({extrato,categorias,config,setConfig,ano,setAno,anos,abrirMes
       {!doAno?<div className="empty">Nenhum aporte em {ano}. Lançamentos do extrato na categoria {cat.nome} aparecem aqui.</div>:<>
         <div className="plot" onMouseLeave={()=>setFoco(null)}>
           {[1,.75,.5,.25,0].map(k=><div key={k} className="grid" style={{bottom:`${k*100}%`,borderTopColor:k?undefined:"transparent"}}><span className="num">{eixo(teto*k)}</span></div>)}
-          <div className="cols">{meses.map(m=>(<button key={m.mi} className={foco===m.mi?"on":""} aria-label={`${m.nome}: investido ${fmt(m.ap)}`} onMouseEnter={()=>setFoco(m.mi)} onFocus={()=>setFoco(m.mi)} onBlur={()=>setFoco(null)} onClick={()=>setFoco(m.mi)}><i style={{height:m.ap>0?`max(3px,${m.ap/teto*100}%)`:0,background:"var(--ok)"}}/></button>))}</div>
+          <div className="cols">{meses.map(m=>(<button key={m.mi} className={foco===m.mi?"on":""} aria-label={`${m.nome}: investido ${fmt(m.ap)}`} onMouseEnter={()=>setFoco(m.mi)} onFocus={()=>setFoco(m.mi)} onBlur={()=>setFoco(null)} onClick={()=>setFoco(m.mi)}><i style={{height:m.ap>0?`max(3px,${m.ap/teto*100}%)`:0,background:"var(--inv)"}}/></button>))}</div>
           {f&&<div className="tip num" style={{left:`clamp(70px,${(foco+.5)/12*100}%,calc(100% - 90px))`}}><b>{f.nome}</b><div><span>Investido</span><span>{fmt(f.ap)}</span></div>{f.rg>0&&<div><span>Resgatado</span><span>{fmt(f.rg)}</span></div>}{f.saldo!==null&&<div><span>Total</span><span>{fmt(f.saldo)}</span></div>}</div>}
         </div>
         <div className="xax" aria-hidden="true">{MONTHS.map(m=><span key={m}>{m.slice(0,3)}</span>)}</div>
@@ -1481,6 +1515,7 @@ function App({user}){
   </TelaCentral>);
   if(!loaded)return(<TelaCentral><div className="muted" style={{fontWeight:600}}>Carregando seus dados…</div></TelaCentral>);
 
+  const invId=catInvest(categorias,invest)?.id;
   const contagem={extrato:semCatExt,cartao:semCatFat};
   const irPara=(m,a)=>{setMesSel(m);setAno(a);};
   return(<>
@@ -1494,9 +1529,9 @@ function App({user}){
       </div>
     </div></header>
     <main className="page">
-      {tab==="inicio"&&<TabInicio extrato={extrato} fatura={fatura} categorias={categorias} cartoes={cartoes} orc={orcData} mesSel={mesSel} ano={ano} irPara={irPara} saldoTotal={saldoTotal} setTab={setTab}/>}
-      {tab==="anual"&&<TabAnual extrato={extrato} categorias={categorias} saldoTotal={saldoTotal} calcSaldoBanco={calcSaldoBanco} bancos={bancos} ano={ano} setAno={setAno} anos={anos} abrirMes={m=>{setMesSel(m);setTab("mensal");}}/>}
-      {tab==="mensal"&&<TabMensal extrato={extrato} orcamentos={orcamentos} categorias={categorias} mesSel={mesSel} setMesSel={setMesSel} ano={ano} setAno={setAno} anos={anos} planejar={planejar} setPlanejar={setPlanejar}/>}
+      {tab==="inicio"&&<TabInicio extrato={extrato} fatura={fatura} categorias={categorias} cartoes={cartoes} orc={orcData} mesSel={mesSel} ano={ano} irPara={irPara} saldoTotal={saldoTotal} setTab={setTab} invId={invId}/>}
+      {tab==="anual"&&<TabAnual fatura={fatura} invId={invId} extrato={extrato} categorias={categorias} saldoTotal={saldoTotal} calcSaldoBanco={calcSaldoBanco} bancos={bancos} ano={ano} setAno={setAno} anos={anos} abrirMes={m=>{setMesSel(m);setTab("mensal");}}/>}
+      {tab==="mensal"&&<TabMensal extrato={extrato} orcamentos={orcamentos} categorias={categorias} mesSel={mesSel} setMesSel={setMesSel} ano={ano} setAno={setAno} anos={anos} planejar={planejar} setPlanejar={setPlanejar} fatura={fatura} invId={invId}/>}
       {tab==="extrato"&&<TabExtrato extrato={extrato} setExtrato={setExtrato} categorias={categorias} bancos={bancos} calcSaldoBanco={calcSaldoBanco} mesSel={mesSel} ano={ano} irPara={irPara} soSemCat={soSemCat} catIni={catIni}/>}
       {tab==="invest"&&<TabInvest extrato={extrato} categorias={categorias} config={invest} setConfig={setInvest} ano={ano} setAno={setAno} anos={anos} abrirMes={(m,cat)=>{setMesSel(m);setTab("extrato",{cat});}} setTab={setTab}/>}
       {tab==="cartao"&&<TabCartao fatura={fatura} setFatura={setFatura} categorias={categorias} cartoes={cartoes} setCartoes={setCartoes}/>}
