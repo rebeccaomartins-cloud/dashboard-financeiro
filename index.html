@@ -481,7 +481,7 @@ function TabInicio({extrato,fatura,categorias,cartoes,orc,mesSel,ano,irPara,sald
   const semExt=extrato.filter(e=>!e.categoriaId).length,semFat=fatura.filter(e=>!e.categoriaId).length,sem=semExt+semFat;
   return(<>
     <div className="head"><PassoMes mes={mesSel} ano={ano} ir={irPara}/><p>Ciclo de {start.toLocaleDateString("pt-BR")} a {end.toLocaleDateString("pt-BR")}</p></div>
-    {sem>0&&<div className="note"><span>{sem} lançamento{sem>1?"s":""} sem categoria. {sem>1?"Eles não entram":"Ele não entra"} nos gastos por categoria.</span><button className="link" onClick={()=>setTab(semExt?"extrato":"cartao")}>Categorizar</button></div>}
+    {sem>0&&<div className="note"><span>{sem} lançamento{sem>1?"s":""} sem categoria. {sem>1?"Eles não entram":"Ele não entra"} nos gastos por categoria.</span><button className="link" onClick={()=>setTab(semExt?"extrato":"cartao","semcat")}>Categorizar</button></div>}
     <section className="card hero">
       {r.despPrev>0?<div>
         <span className="muted">{resta>=0?"Ainda pode gastar":"Passou do previsto em"}</span>
@@ -771,41 +771,39 @@ function ListaLanc({itens,porDia,categorias,origem,onAbrir,onCat,cartao,vazio}){
 }
 
 // ── TAB EXTRATO ─────────────────────────────────────────────────────────────
-function TabExtrato({extrato,setExtrato,categorias,bancos,calcSaldoBanco}){
-  const anoAtual=new Date().getFullYear();
+function TabExtrato({extrato,setExtrato,categorias,bancos,calcSaldoBanco,mesSel,ano,irPara,soSemCat}){
+  const{start,end}=getCiclo(mesSel,ano);
   const[showImp,setShowImp]=useState(false);
   const[showFil,setShowFil]=useState(false);
   const[busca,setBusca]=useState("");
   const[filterBanco,setFilterBanco]=useState("");
-  const[filterMes,setFilterMes]=useState("");
-  const[filterAno,setFilterAno]=useState(String(anoAtual));
-  const[filterCat,setFilterCat]=useState("");
+  const[verTodos,setVerTodos]=useState(!!soSemCat);
+  const[filterCat,setFilterCat]=useState(soSemCat?"__sem__":"");
   const[ordem,setOrdem]=useState("data_desc");
   const[impBanco,setImpBanco]=useState("");
   const[msg,setMsg]=useState("");
   const[edit,setEdit]=useState(null);
 
+  // abre o mês do lançamento mais recente da lista
+  const irParaMesDe=l=>{const c=cicloDaData(l.map(e=>e.data||"").sort().pop());if(c)irPara(c.mi,c.ano);};
   const handleImport=(csv)=>{
     const novos=parseCSVLines(csv).map(e=>({...e,bancoId:impBanco,transferenciaParaId:""}));
     if(!novos.length){setMsg("!Nenhuma linha reconhecida. Confira se cada linha tem data, descrição e valor.");return false;}
     setExtrato(p=>[...p,...novos]);
     setMsg(`${novos.length} lançamento${novos.length>1?"s importados":" importado"}.`);
+    irParaMesDe(novos);
     setShowImp(false);
     return true;
   };
-  const novo=()=>setEdit({novo:true,item:{id:Date.now(),data:hojeLocal(),descricao:"",valor:0,categoriaId:"",subcategoriaId:"",bancoId:filterBanco||(bancos.length===1?bancos[0].id:""),transferenciaParaId:""}});
-  const salvar=d=>{setExtrato(p=>edit.novo?[...p,d]:p.map(e=>e.id===d.id?d:e));setEdit(null);};
+  const novo=()=>setEdit({novo:true,item:{id:Date.now(),data:verTodos||dateInCiclo(hojeLocal(),mesSel,ano)?hojeLocal():`${ano}-${String(mesSel+1).padStart(2,"0")}-15`,descricao:"",valor:0,categoriaId:"",subcategoriaId:"",bancoId:filterBanco||(bancos.length===1?bancos[0].id:""),transferenciaParaId:""}});
+  const salvar=d=>{setExtrato(p=>edit.novo?[...p,d]:p.map(e=>e.id===d.id?d:e));if(edit.novo&&!verTodos)irParaMesDe([d]);setEdit(null);};
 
   const filtered=useMemo(()=>{
     let f=extrato;
     const q=semAcento(busca.trim());
     if(q)f=f.filter(e=>semAcento(e.descricao).includes(q)||fmtNum(Math.abs(e.valor)).includes(q));
     if(filterBanco)f=f.filter(e=>e.bancoId===filterBanco);
-    if(filterMes!=="")f=f.filter(e=>{
-      if(!e.data)return false;
-      const d=new Date(e.data+"T12:00:00");
-      return d.getMonth()===Number(filterMes)&&String(d.getFullYear())===filterAno;
-    });
+    if(!verTodos)f=f.filter(e=>dateInCiclo(e.data,mesSel,ano));
     if(filterCat==="transf")f=f.filter(e=>e.categoriaId===CAT_TRANSF);
     else if(filterCat==="__sem__")f=f.filter(e=>!e.categoriaId);
     else if(filterCat)f=f.filter(e=>e.categoriaId===filterCat);
@@ -823,31 +821,32 @@ function TabExtrato({extrato,setExtrato,categorias,bancos,calcSaldoBanco}){
       });
     }
     return f;
-  },[extrato,busca,filterBanco,filterMes,filterAno,filterCat,ordem]);
-  const nFil=[filterMes!=="",filterCat].filter(Boolean).length;
+  },[extrato,busca,filterBanco,verTodos,mesSel,ano,filterCat,ordem]);
+  const nFil=[verTodos,filterCat].filter(Boolean).length;
   const st=semTransf(filtered),ent=st.reduce((s,e)=>s+Math.max(e.valor,0),0),sai=st.reduce((s,e)=>s-Math.min(e.valor,0),0);
   const nomeBanco=id=>bancos.find(b=>b.id===id)?.nome;
 
   return(<>
-    <div className="head"><h1>Extrato</h1><div className="acts"><Btn onClick={()=>{setShowImp(true);setMsg("");}} variant="ghost">Importar CSV</Btn><Btn onClick={novo}>Novo lançamento</Btn></div></div>
+    <div className="head">{verTodos?<h1>Todos os meses</h1>:<PassoMes mes={mesSel} ano={ano} ir={irPara}/>}<div className="acts"><Btn onClick={()=>{setShowImp(true);setMsg("");}} variant="ghost">Importar CSV</Btn><Btn onClick={novo}>Novo lançamento</Btn></div></div>
     {msg&&!showImp&&<div role="status" className={"msg"+(msg[0]==="!"?" bad":"")}>{msg.replace(/^!/,"")}</div>}
     {bancos.length>0&&<div className="cards">{bancos.map(b=>{const sal=calcSaldoBanco[b.id]||0,on=filterBanco===b.id;return(<button key={b.id} className="pcard" aria-pressed={on} onClick={()=>setFilterBanco(on?"":b.id)}><span><i style={{background:BANK_COLORS[b.banco]||C.accent}}/>{b.nome}</span><strong className={"num "+(sal<0?"neg":"")}>{fmt(sal)}</strong><small>{on?"Mostrando só esta conta":"Saldo atual"}</small></button>);})}</div>}
     <div className="tools">
       <input className="search" type="search" aria-label="Buscar lançamento" placeholder="Buscar por descrição ou valor" value={busca} onChange={e=>setBusca(e.target.value)}/>
       <Btn variant={showFil||nFil?"soft":"ghost"} onClick={()=>setShowFil(!showFil)}>Filtros{nFil?` (${nFil})`:""}</Btn>
-      {(nFil>0||filterBanco||busca)&&<Btn variant="ghost" onClick={()=>{setBusca("");setFilterBanco("");setFilterMes("");setFilterCat("");}}>Limpar</Btn>}
+      {(nFil>0||filterBanco||busca)&&<Btn variant="ghost" onClick={()=>{setBusca("");setFilterBanco("");setVerTodos(false);setFilterCat("");}}>Limpar</Btn>}
     </div>
     {showFil&&<Card><div className="filters">
-      <Sel label="Mês" value={filterMes} onChange={setFilterMes} options={MONTHS.map((m,i)=>({value:String(i),label:m}))} placeholder="Todos os meses"/>
-      {filterMes!==""&&<Sel label="Ano" value={filterAno} onChange={setFilterAno} options={[anoAtual-1,anoAtual,anoAtual+1].map(a=>({value:String(a),label:String(a)}))}/>}
+      <Sel label="Período" value={verTodos?"t":"m"} onChange={v=>setVerTodos(v==="t")} options={[{value:"m",label:"Um mês"},{value:"t",label:"Todos os meses"}]}/>
       <Sel label="Categoria" value={filterCat} onChange={setFilterCat} options={[{value:"__sem__",label:"Sem categoria"},{value:"transf",label:"Transferências"},...categorias.map(c=>({value:c.id,label:c.nome}))]} placeholder="Todas as categorias"/>
       <Sel label="Ordenar por" value={ordem} onChange={setOrdem} options={[{value:"data_desc",label:"Mais recentes"},{value:"data_asc",label:"Mais antigos"},{value:"valor_desc",label:"Maior valor"},{value:"valor_asc",label:"Menor valor"},{value:"orig",label:"Ordem de importação"}]}/>
     </div></Card>}
     <section className="card" style={{padding:0,overflow:"hidden"}}>
-      <div className="card-h" style={{padding:"20px 22px 0",marginBottom:4}}><h2>{filtered.length} lançamento{filtered.length!==1?"s":""}</h2><p>Entradas {fmt(ent)} · Saídas {fmt(sai)}</p></div>
-      <ListaLanc key={[busca,filterBanco,filterMes,filterAno,ordem].join("|")} itens={filtered} porDia={ordem.startsWith("data")} categorias={categorias} onAbrir={e=>setEdit({item:e})} onCat={(id,m)=>setExtrato(p=>p.map(e=>e.id===id?{...e,...m}:e))}
+      <div className="card-h" style={{padding:"20px 22px 0",marginBottom:4}}><h2>{filtered.length} lançamento{filtered.length!==1?"s":""}</h2><p>{!verTodos&&`${start.toLocaleDateString("pt-BR")} a ${end.toLocaleDateString("pt-BR")} · `}Entradas {fmt(ent)} · Saídas {fmt(sai)}</p></div>
+      <ListaLanc key={[busca,filterBanco,verTodos,mesSel,ano,ordem].join("|")} itens={filtered} porDia={ordem.startsWith("data")} categorias={categorias} onAbrir={e=>setEdit({item:e})} onCat={(id,m)=>setExtrato(p=>p.map(e=>e.id===id?{...e,...m}:e))}
         origem={e=>e.categoriaId===CAT_TRANSF&&e.transferenciaParaId?`${nomeBanco(e.bancoId)||"?"} → ${nomeBanco(e.transferenciaParaId)||"?"}`:nomeBanco(e.bancoId)||"Sem conta"}
-        vazio={extrato.length?"Nenhum lançamento com esses filtros.":"Importe um CSV do banco ou crie um lançamento."}/>
+        vazio={!extrato.length?"Importe um CSV do banco ou crie um lançamento.":verTodos?"Nenhum lançamento com esses filtros.":busca||filterCat||filterBanco
+          ?<>Nada em {MONTHS[mesSel].toLowerCase()} com esses filtros.<br/><button className="link" onClick={()=>setVerTodos(true)}>Procurar em todos os meses</button></>
+          :<>Nenhum lançamento em {MONTHS[mesSel].toLowerCase()}.<br/><button className="link" onClick={()=>irParaMesDe(extrato)}>Ir para o último mês com lançamentos</button></>}/>
     </section>
     {showImp&&<Janela titulo="Importar extrato" onClose={()=>setShowImp(false)}>
       <CsvImportBox dica="Cole o CSV do banco. O separador ; ou , é detectado sozinho." placeholder={"01/06/2026;Supermercado;-350,00\n15/06/2026;Salário;5000,00"} onImport={handleImport} onClose={()=>setShowImp(false)}
@@ -1272,7 +1271,8 @@ function App({user}){
   const[syncStatus,setSyncStatus]=useState("carregando");
   const[tab,setTabRaw]=useState("inicio");
   const[planejar,setPlanejar]=useState(false);
-  const setTab=(t,extra)=>{setTabRaw(t);setPlanejar(extra==="planejar");window.scrollTo(0,0);};
+  const[soSemCat,setSoSemCat]=useState(false);
+  const setTab=(t,extra)=>{setTabRaw(t);setPlanejar(extra==="planejar");setSoSemCat(extra==="semcat");window.scrollTo(0,0);};
   const[categorias,setCategorias]=useState(DEFAULT_CATS);
   const[bancos,setBancos]=useState([]);
   const[cartoes,setCartoes]=useState([]);
@@ -1394,7 +1394,7 @@ function App({user}){
       {tab==="inicio"&&<TabInicio extrato={extrato} fatura={fatura} categorias={categorias} cartoes={cartoes} orc={orcData} mesSel={mesSel} ano={ano} irPara={irPara} saldoTotal={saldoTotal} setTab={setTab}/>}
       {tab==="anual"&&<TabAnual extrato={extrato} categorias={categorias} saldoTotal={saldoTotal} calcSaldoBanco={calcSaldoBanco} bancos={bancos} ano={ano} setAno={setAno} anos={anos} abrirMes={m=>{setMesSel(m);setTab("mensal");}}/>}
       {tab==="mensal"&&<TabMensal extrato={extrato} orcamentos={orcamentos} categorias={categorias} mesSel={mesSel} setMesSel={setMesSel} ano={ano} setAno={setAno} anos={anos} planejar={planejar} setPlanejar={setPlanejar}/>}
-      {tab==="extrato"&&<TabExtrato extrato={extrato} setExtrato={setExtrato} categorias={categorias} bancos={bancos} calcSaldoBanco={calcSaldoBanco}/>}
+      {tab==="extrato"&&<TabExtrato extrato={extrato} setExtrato={setExtrato} categorias={categorias} bancos={bancos} calcSaldoBanco={calcSaldoBanco} mesSel={mesSel} ano={ano} irPara={irPara} soSemCat={soSemCat}/>}
       {tab==="cartao"&&<TabCartao fatura={fatura} setFatura={setFatura} categorias={categorias} cartoes={cartoes} setCartoes={setCartoes}/>}
       {tab==="cadastro"&&<TabCadastro categorias={categorias} setCategorias={setCategorias} bancos={bancos} setBancos={setBancos} allData={{categorias,bancos,cartoes,extrato,fatura,orcData}} restore={restoreBackup}/>}
     </main>
