@@ -245,6 +245,15 @@ dialog::backdrop{background:rgba(46,33,38,.38)}
 .head>.acts>.seg{flex:1}.head>.acts>.seg button{flex:1}
 .card[style*="padding: 0"]>.card-h{padding-left:18px!important;padding-right:18px!important}
 }
+dialog:has(.larga){width:min(860px,calc(100vw - 32px));max-width:none}
+.conf{display:flex;flex-direction:column;max-height:52vh;overflow-y:auto;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.conf-l{display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:6px 12px;padding:11px 4px;border-top:1px solid #F6EEF1;align-items:center}.conf-l:first-child{border-top:0}
+.conf-l input[type=checkbox]{width:18px;height:18px;accent-color:var(--accent)}
+.conf-d b{display:block;font-weight:600;overflow-wrap:anywhere}.conf-d small{font-size:12.5px}
+.conf-l.off .conf-d b,.conf-l.off .val{color:var(--muted);font-weight:500}
+.conf-c{grid-column:2/-1;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+@media (min-width:761px){.conf-l{grid-template-columns:22px minmax(0,1fr) minmax(0,auto) 110px}.conf-c{grid-column:3;grid-row:1}.conf-l>.val{grid-column:4;text-align:right}}
+@media (max-width:760px){dialog:has(.larga){width:100%}.conf{max-height:calc(88vh - 325px);min-height:180px}.larga .note{font-size:13px;padding:10px 12px}}
 .so-m{display:none}
 @media (max-width:760px){.so-m{display:inline}.so-d{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}}
 @media (min-width:761px) and (max-width:960px){.nav button{padding:9px 8px}.nav{gap:0}}
@@ -423,11 +432,11 @@ const Icone=({n,t=20,className})=><svg className={className} width={t} height={t
 const Stat=({label,value,sub,cls=""})=><div className="stat"><span>{label}</span><strong className={"num "+cls}>{value}</strong>{sub&&<small>{sub}</small>}</div>;
 // Setas de mês: atravessam a virada do ano
 const PassoMes=({mes,ano,ir})=>{const p=d=>{const r=ano*12+mes+d;ir(((r%12)+12)%12,Math.floor(r/12));};return(<div className="step"><button className="icon" aria-label="Mês anterior" onClick={()=>p(-1)}><Icone n="esq"/></button><b>{MONTHS[mes]} {ano}</b><button className="icon" aria-label="Próximo mês" onClick={()=>p(1)}><Icone n="dir"/></button></div>);};
-function Janela({titulo,onClose,children}){
+function Janela({titulo,onClose,children,larga}){
   const ref=useRef(null);
   useEffect(()=>{const d=ref.current;d.showModal();return()=>{if(d.open)d.close();};},[]);
   return(<dialog ref={ref} aria-label={titulo} onCancel={e=>{e.preventDefault();onClose();}} onMouseDown={e=>{if(e.target===ref.current)onClose();}}>
-    <div className="dlg"><div className="dlg-h"><h2>{titulo}</h2><button className="icon" aria-label="Fechar" onClick={onClose}><Icone n="fechar"/></button></div>{children}</div>
+    <div className={"dlg"+(larga?" larga":"")}><div className="dlg-h"><h2>{titulo}</h2><button className="icon" aria-label="Fechar" onClick={onClose}><Icone n="fechar"/></button></div>{children}</div>
   </dialog>);
 }
 const BotaoExcluir=({onClick,texto="Excluir"})=>{const[c,setC]=useState(false);return<Btn variant="danger" onClick={()=>c?onClick():setC(true)}>{c?"Confirmar exclusão":texto}</Btn>;};
@@ -739,15 +748,84 @@ function TabMensal({extrato,orcamentos,categorias,mesSel,setMesSel,ano,setAno,an
   </>);
 }
 
-function CsvImportBox({dica,placeholder,onImport,onClose,extra}){
+function CsvImportBox({dica,placeholder,onImport,onClose,extra,oculto}){
   const[csv,setCsv]=useState("");
   const linhas=csv.trim().split("\n").filter(Boolean).length;
-  return(<>
+  return(<div style={{display:oculto?"none":"contents"}}>
     {extra}
-    <label style={{display:"flex",flexDirection:"column",gap:5}}><span style={LBL}>Conteúdo do CSV</span><textarea rows={8} value={csv} onChange={e=>setCsv(e.target.value)} placeholder={placeholder}/><span className="muted" style={{fontSize:13}}>{dica}</span></label>
-    <div className="dlg-f"><span/><div style={{display:"flex",gap:8}}><Btn onClick={onClose} variant="ghost">Cancelar</Btn><Btn onClick={()=>{if(onImport(csv))setCsv("");}} disabled={!csv.trim()}>Importar{linhas>0?` ${linhas} linha${linhas>1?"s":""}`:""}</Btn></div></div>
+    <label style={{display:"flex",flexDirection:"column",gap:5}}><span style={LBL}>Arquivo do banco (.csv)</span><input type="file" accept=".csv,.txt,text/csv" onChange={async e=>{const f=e.target.files[0];if(f)setCsv(await lerCsv(f));}}/></label>
+    <label style={{display:"flex",flexDirection:"column",gap:5}}><span style={LBL}>Ou cole o conteúdo aqui</span><textarea rows={8} value={csv} onChange={e=>setCsv(e.target.value)} placeholder={placeholder}/><span className="muted" style={{fontSize:13}}>{dica}</span></label>
+    <div className="dlg-f"><span/><div style={{display:"flex",gap:8}}><Btn onClick={onClose} variant="ghost">Cancelar</Btn><Btn onClick={()=>onImport(csv)} disabled={!csv.trim()}>Conferir{linhas>0?` ${linhas} linha${linhas>1?"s":""}`:""}</Btn></div></div>
+  </div>);
+}
+
+// ── Ajuda na importação: categoria sugerida pelo histórico e aviso de repetidos ──
+const chaveDesc=s=>semAcento(s).replace(/[^a-z ]/g," ").replace(/\s+/g," ").trim();
+// Vence a categoria mais usada nos 12 casos mais recentes, se for maioria clara
+const maisUsada=(l,min)=>{
+  const u=l.slice(-12),n={};u.forEach(h=>{const k=h.categoriaId+"|"+(h.subcategoriaId||"");n[k]=(n[k]||0)+1;});
+  const[k,q]=Object.entries(n).sort((a,b)=>b[1]-a[1])[0]||[];
+  if(!k||q/u.length<min)return null;
+  const[categoriaId,subcategoriaId]=k.split("|");
+  if(categoriaId!==CAT_TRANSF)return{categoriaId,subcategoriaId};
+  // transferência só é sugerida se der para saber a conta de destino
+  const para=u.filter(h=>h.categoriaId===CAT_TRANSF).pop().transferenciaParaId;return para?{categoriaId,subcategoriaId:"",transferenciaParaId:para}:null;
+};
+// principal = histórico da mesma tela; outro = da outra tela (extrato × cartão), usado só se a principal não conhece a descrição
+const criarSugestor=(principal,outro,categorias,ocultaTransf)=>{
+  const indice=lista=>{const m={};lista.filter(e=>e.categoriaId&&(categorias.some(c=>c.id===e.categoriaId)||e.categoriaId===CAT_TRANSF&&!ocultaTransf)).sort((a,b)=>(a.data||"")<(b.data||"")?-1:1).forEach(e=>new Set([chaveDesc(e.descricao),chaveDesc(e.descBanco)]).forEach(k=>{if(k)(m[k]=m[k]||[]).push(e);}));return m;};
+  const A=indice(principal),B=indice(outro.filter(e=>e.categoriaId!==CAT_TRANSF));
+  return e=>{
+    const k=chaveDesc(e.descricao);if(!k)return null;
+    const l=(A[k]||[]).filter(h=>h.valor>0===e.valor>0);
+    if(l.length){
+      const v=l.filter(h=>Math.abs(h.valor-e.valor)<.005),porValor=maisUsada(v,.75);
+      if(porValor)return porValor;
+      // descrição genérica do banco (PIX ENVIADO, COMPRA CARTAO...) aparece em várias categorias: só o valor serve de pista
+      if(v.length||new Set(l.map(h=>h.categoriaId)).size>2)return null;
+      return maisUsada(l,.75);
+    }
+    return e.valor<0?maisUsada((B[k]||[]).filter(h=>h.valor<0),.75):null;
+  };
+};
+// Repetido = mesma data, valor e conta/cartão já lançados. Conta quantos existem:
+// dois consórcios iguais no mesmo dia só são repetidos se já houver dois.
+const marcarRepetidos=(novos,existentes,campo)=>{
+  const k=e=>[e.data,Math.abs(e.valor).toFixed(2),e.valor>0?"+":"-",e[campo]||""].join("|"),livres={};
+  existentes.forEach(e=>{(livres[k(e)]=livres[k(e)]||[]).push(e);});
+  const tirar=(n,mesmaDesc)=>{const l=livres[k(n)]||[],i=mesmaDesc?l.findIndex(e=>[chaveDesc(e.descricao),chaveDesc(e.descBanco)].includes(chaveDesc(n.descricao))):l.length-1;return i<0?null:l.splice(i,1)[0];};
+  const r=novos.map(n=>tirar(n,true));
+  return r.map((x,i)=>x||tirar(novos[i],false));
+};
+
+// Conferência antes de importar: nada é gravado até confirmar.
+// itens = [{e, sug, rep}] — sug: categoria sugerida; rep: lançamento já existente igual a este.
+function ConferirImport({itens,ignoradas,categorias,bancos,cartao,onConfirm,onVoltar}){
+  const[l,setL]=useState(()=>itens.map(x=>({...x,usar:!x.rep,daSug:!!x.sug,e:{...x.e,...(x.sug||{})}})));
+  const[lim,setLim]=useState(100);
+  const mexe=(i,f)=>setL(p=>p.map((x,j)=>j===i?f(x):x));
+  const cat=(i,m)=>mexe(i,x=>({...x,daSug:false,e:{...x.e,...m}}));
+  const usar=l.filter(x=>x.usar),reps=l.filter(x=>x.rep).length,sug=usar.filter(x=>x.daSug).length,sem=usar.filter(x=>!x.e.categoriaId).length;
+  const pl=(n,s,p)=>`${n} ${n===1?s:p}`;
+  return(<>
+    <div className="note" style={{display:"block"}}>
+      <b>{pl(l.length,"lançamento encontrado","lançamentos encontrados")}.</b> {sug>0&&`${pl(sug,"já veio","já vieram")} com categoria sugerida. `}{sem>0&&`${pl(sem,"está","estão")} sem categoria: escolha agora ou depois, na lista. `}{reps>0&&`${pl(reps,"parece repetido e está desmarcado","parecem repetidos e estão desmarcados")}. `}{ignoradas>0&&`${pl(ignoradas,"linha ignorada","linhas ignoradas")} por não ter data (cabeçalho, por exemplo).`}
+    </div>
+    <div className="conf">{l.slice(0,lim).map((x,i)=>(<div key={i} className={"conf-l"+(x.usar?"":" off")}>
+      <input type="checkbox" checked={x.usar} aria-label={`Importar ${x.e.descricao||"lançamento"} de ${fmtDate(x.e.data)}`} onChange={ev=>mexe(i,y=>({...y,usar:ev.target.checked}))}/>
+      <div className="conf-d"><b>{x.e.descricao||"Sem descrição"}</b><small className="muted">{fmtDate(x.e.data)}{x.rep?` · já lançado${chaveDesc(x.rep.descricao)!==chaveDesc(x.e.descricao)?` como "${x.rep.descricao}"`:""}`:""}</small></div>
+      {cartao?<span className="val num">{fmt(Math.abs(x.e.valor))}</span>:<Valor v={x.e.valor}/>}
+      {x.usar&&<div className="conf-c">
+        <CatSelect catId={x.e.categoriaId||""} subId={x.e.subcategoriaId||""} onCat={v=>cat(i,{categoriaId:v,subcategoriaId:"",transferenciaParaId:""})} onSub={v=>cat(i,{subcategoriaId:v})} categorias={categorias} tipoFiltro={cartao?"despesa":undefined} ocultaTransf={cartao}/>
+        {x.e.categoriaId===CAT_TRANSF&&<select aria-label="Entra na conta" className="field" value={x.e.transferenciaParaId||""} onChange={ev=>cat(i,{transferenciaParaId:ev.target.value})}><option value="">Entra na conta…</option>{bancos.filter(b=>b.id!==x.e.bancoId).map(b=><option key={b.id} value={b.id}>{b.nome}</option>)}</select>}
+        {x.daSug&&<span className="tag">sugerida</span>}
+      </div>}
+    </div>))}{l.length>lim&&<Btn variant="ghost" onClick={()=>setLim(lim+200)}>Mostrar mais ({l.length-lim})</Btn>}</div>
+    <div className="dlg-f"><Btn variant="ghost" onClick={onVoltar}>Voltar</Btn><Btn disabled={!usar.length} onClick={()=>onConfirm(usar.map(x=>x.e),l.length-usar.length)}>Importar {usar.length}</Btn></div>
   </>);
 }
+// Lê o arquivo do banco: UTF-8 ou, se não for, o padrão antigo do Windows
+const lerCsv=async f=>{const b=await f.arrayBuffer();try{return new TextDecoder("utf-8",{fatal:true}).decode(b).replace(/^\uFEFF/,"");}catch(e){return new TextDecoder("windows-1252").decode(b);}};
 
 const hojeLocal=()=>new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toISOString().slice(0,10);
 
@@ -809,9 +887,10 @@ function ListaLanc({itens,porDia,categorias,origem,onAbrir,onCat,cartao,vazio}){
 }
 
 // ── TAB EXTRATO ─────────────────────────────────────────────────────────────
-function TabExtrato({extrato,setExtrato,categorias,bancos,calcSaldoBanco,mesSel,ano,irPara,soSemCat,catIni}){
+function TabExtrato({extrato,setExtrato,categorias,bancos,calcSaldoBanco,mesSel,ano,irPara,soSemCat,catIni,fatura}){
   const{start,end}=getCiclo(mesSel,ano);
   const[showImp,setShowImp]=useState(false);
+  const[conf,setConf]=useState(null);
   const[showFil,setShowFil]=useState(false);
   const[busca,setBusca]=useState("");
   const[filterBanco,setFilterBanco]=useState("");
@@ -824,14 +903,20 @@ function TabExtrato({extrato,setExtrato,categorias,bancos,calcSaldoBanco,mesSel,
 
   // abre o mês do lançamento mais recente da lista
   const irParaMesDe=l=>{const c=cicloDaData(l.map(e=>e.data||"").sort().pop());if(c)irPara(c.mi,c.ano);};
-  const handleImport=(csv)=>{
+  const conferir=(csv)=>{
     const novos=parseCSVLines(csv).map(e=>({...e,bancoId:impBanco,transferenciaParaId:""}));
     if(!novos.length){setMsg("!Nenhuma linha reconhecida. Confira se cada linha tem data, descrição e valor.");return false;}
-    setExtrato(p=>[...p,...novos]);
-    setMsg(`${novos.length} lançamento${novos.length>1?"s importados":" importado"}.`);
-    irParaMesDe(novos);
-    setShowImp(false);
+    if(!impBanco&&bancos.length){setMsg("!Selecione a conta antes de continuar.");return false;}
+    const sug=criarSugestor(extrato,fatura,categorias),reps=marcarRepetidos(novos,extrato,"bancoId");
+    setMsg("");
+    setConf({itens:novos.map((e,i)=>({e:{...e,descBanco:e.descricao},sug:sug(e),rep:reps[i]})),ignoradas:csv.trim().split("\n").filter(l=>l.trim()).length-novos.length});
     return true;
+  };
+  const handleImport=(novos,fora)=>{
+    setExtrato(p=>[...p,...novos]);
+    setMsg(`${novos.length} lançamento${novos.length>1?"s importados":" importado"}.${fora?` ${fora} ficaram de fora.`:""}`);
+    irParaMesDe(novos);
+    setShowImp(false);setConf(null);
   };
   const novo=()=>setEdit({novo:true,item:{id:Date.now(),data:verTodos||dateInCiclo(hojeLocal(),mesSel,ano)?hojeLocal():`${ano}-${String(mesSel+1).padStart(2,"0")}-15`,descricao:"",valor:0,categoriaId:"",subcategoriaId:"",bancoId:filterBanco||(bancos.length===1?bancos[0].id:""),transferenciaParaId:""}});
   const salvar=d=>{setExtrato(p=>edit.novo?[...p,d]:p.map(e=>e.id===d.id?d:e));if(edit.novo&&!verTodos)irParaMesDe([d]);setEdit(null);};
@@ -886,8 +971,9 @@ function TabExtrato({extrato,setExtrato,categorias,bancos,calcSaldoBanco,mesSel,
           ?<>Nada em {MONTHS[mesSel].toLowerCase()} com esses filtros.<br/><button className="link" onClick={()=>setVerTodos(true)}>Procurar em todos os meses</button></>
           :<>Nenhum lançamento em {MONTHS[mesSel].toLowerCase()}.<br/><button className="link" onClick={()=>irParaMesDe(extrato)}>Ir para o último mês com lançamentos</button></>}/>
     </section>
-    {showImp&&<Janela titulo="Importar extrato" onClose={()=>setShowImp(false)}>
-      <CsvImportBox dica="Cole o CSV do banco. O separador ; ou , é detectado sozinho." placeholder={"01/06/2026;Supermercado;-350,00\n15/06/2026;Salário;5000,00"} onImport={handleImport} onClose={()=>setShowImp(false)}
+    {showImp&&<Janela titulo={conf?"Conferir antes de importar":"Importar extrato"} larga={!!conf} onClose={()=>{if(conf&&!window.confirm("Fechar sem importar?"))return;setShowImp(false);setConf(null);}}>
+      {conf&&<ConferirImport itens={conf.itens} ignoradas={conf.ignoradas} categorias={categorias} bancos={bancos} onConfirm={handleImport} onVoltar={()=>setConf(null)}/>}
+      <CsvImportBox oculto={!!conf} dica="Cole o CSV do banco. O separador ; ou , é detectado sozinho." placeholder={"01/06/2026;Supermercado;-350,00\n15/06/2026;Salário;5000,00"} onImport={conferir} onClose={()=>setShowImp(false)}
         extra={<Sel label="Conta" value={impBanco} onChange={setImpBanco} options={bancos.map(b=>({value:b.id,label:`${b.nome} (${b.banco})`}))} placeholder="Selecione a conta"/>}/>
       {msg[0]==="!"&&<div role="alert" className="msg bad">{msg.slice(1)}</div>}
     </Janela>}
@@ -1092,7 +1178,7 @@ function ParcelaDetalhe({linha,fatura,refSel}){
   </div>);
 }
 
-function TabCartao({fatura,setFatura,categorias,cartoes,setCartoes}){
+function TabCartao({extrato,fatura,setFatura,categorias,cartoes,setCartoes}){
   const anoAtual=new Date().getFullYear();
   const[mesSel,setMesSel]=useState(new Date().getMonth());
   const[anoSel,setAnoSel]=useState(anoAtual);
@@ -1109,6 +1195,7 @@ function TabCartao({fatura,setFatura,categorias,cartoes,setCartoes}){
   const[impAno,setImpAno]=useState(anoAtual);
   const[msg,setMsg]=useState("");
   const[showParc,setShowParc]=useState(false);
+  const[conf,setConf]=useState(null);
   const[busca,setBusca]=useState("");
   const[showFil,setShowFil]=useState(false);
   const[edit,setEdit]=useState(null);
@@ -1120,10 +1207,20 @@ function TabCartao({fatura,setFatura,categorias,cartoes,setCartoes}){
     setShowParc(false);
   };
 
-  const handleImport=(csv)=>{
+  const daFatura=e=>e.cartaoId===impCartao&&e.mes_fatura===impMes&&e.ano_fatura===impAno;
+  const conferir=(csv)=>{
     if(!impCartao){setMsg("!Selecione o cartão antes de importar.");return false;}
     const novos=parseCSVLines(csv).map(e=>({...e,valor:-Math.abs(e.valor),cartaoId:impCartao,mes_fatura:impMes,ano_fatura:impAno}));
     if(!novos.length){setMsg("!Nenhuma linha reconhecida. Confira se cada linha tem data, descrição e valor.");return false;}
+    // Repetido só dentro da mesma fatura: parcelas de meses diferentes têm a mesma data e valor
+    const sug=criarSugestor(fatura,extrato,categorias,true),reps=marcarRepetidos(novos,fatura.filter(e=>daFatura(e)&&!e.prevista),"cartaoId");
+    const livres=fatura.filter(e=>daFatura(e)&&e.prevista);
+    const daPrevista=n=>{const i=livres.findIndex(e=>Math.abs(Math.abs(e.valor)-Math.abs(n.valor))<0.02);if(i<0)return null;const p=livres.splice(i,1)[0];return p.categoriaId?{categoriaId:p.categoriaId,subcategoriaId:p.subcategoriaId||""}:null;};
+    setMsg("");
+    setConf({itens:novos.map((e,i)=>({e:{...e,descBanco:e.descricao},sug:!reps[i]&&daPrevista(e)||sug(e),rep:reps[i]})),ignoradas:csv.trim().split("\n").filter(l=>l.trim()).length-novos.length});
+    return true;
+  };
+  const handleImport=(novos,fora)=>{
     // Parcelas previstas desta fatura que aparecem no CSV são substituídas pela linha importada (mantendo a categoria)
     const previstas=fatura.filter(e=>e.prevista&&e.cartaoId===impCartao&&e.mes_fatura===impMes&&e.ano_fatura===impAno);
     const usadas=new Set();
@@ -1132,9 +1229,8 @@ function TabCartao({fatura,setFatura,categorias,cartoes,setCartoes}){
       if(m){usadas.add(m.id);if(!n.categoriaId){n.categoriaId=m.categoriaId;n.subcategoriaId=m.subcategoriaId;}n.grupoParcela=m.grupoParcela;n.parcela=m.parcela;n.totalParcelas=m.totalParcelas;}
     });
     setFatura(p=>[...p.filter(e=>!usadas.has(e.id)),...novos]);
-    setMsg(`${novos.length} lançamentos importados para ${MONTHS[impMes]}/${impAno}!${usadas.size?` ${usadas.size} parcela${usadas.size>1?"s":""} prevista${usadas.size>1?"s":""} substituída${usadas.size>1?"s":""} pelo CSV.`:""}`);
-    setShowImp(false);
-    return true;
+    setMsg(`${novos.length} lançamentos importados para ${MONTHS[impMes]}/${impAno}!${usadas.size?` ${usadas.size} parcela${usadas.size>1?"s":""} prevista${usadas.size>1?"s":""} substituída${usadas.size>1?"s":""} pelo CSV.`:""}${fora?` ${fora} ficaram de fora.`:""}`);
+    setMesSel(impMes);setAnoSel(impAno);setShowImp(false);setConf(null);
   };
 
   const addCartao=()=>{if(!nomeC.trim())return;setCartoes(p=>[...p,{id:Date.now().toString(),nome:nomeC.trim(),banco:bancoC}]);setNomeC("");setShowNovo(false);};
@@ -1247,8 +1343,9 @@ function TabCartao({fatura,setFatura,categorias,cartoes,setCartoes}){
       <Btn onClick={addCartao} disabled={!nomeC.trim()}>Adicionar cartão</Btn>
     </Janela>}
     {showParc&&<Janela titulo="Compra parcelada" onClose={()=>setShowParc(false)}>{cartoes.length?<ParceladaForm cartoes={cartoes} categorias={categorias} mesIni={mesSel} anoIni={anoSel} cartaoIni={cartaoSel!=="todos"?cartaoSel:""} anos={Array.from({length:6},(_,i)=>anoAtual-1+i)} onSave={salvarParcelada} onClose={()=>setShowParc(false)}/>:<div className="msg bad">Cadastre um cartão primeiro.</div>}</Janela>}
-    {showImp&&<Janela titulo="Importar fatura" onClose={()=>setShowImp(false)}>
-      <CsvImportBox dica="Cole o CSV da fatura. As compras entram na fatura escolhida abaixo, e não pela data." placeholder={"01/06,iFood,-89.90\n03/06,Uber,-32.50\n10/06,Amazon 1/3,-150.00"} onImport={handleImport} onClose={()=>setShowImp(false)}
+    {showImp&&<Janela titulo={conf?"Conferir antes de importar":"Importar fatura"} larga={!!conf} onClose={()=>{if(conf&&!window.confirm("Fechar sem importar?"))return;setShowImp(false);setConf(null);}}>
+      {conf&&<ConferirImport cartao itens={conf.itens} ignoradas={conf.ignoradas} categorias={categorias} bancos={[]} onConfirm={handleImport} onVoltar={()=>setConf(null)}/>}
+      <CsvImportBox oculto={!!conf} dica="Cole o CSV da fatura. As compras entram na fatura escolhida abaixo, e não pela data." placeholder={"01/06,iFood,-89.90\n03/06,Uber,-32.50\n10/06,Amazon 1/3,-150.00"} onImport={conferir} onClose={()=>setShowImp(false)}
         extra={<div className="fgrid"><Sel label="Cartão" value={impCartao} onChange={setImpCartao} options={cartoes.map(c=>({value:c.id,label:c.nome}))} placeholder="Selecione o cartão" style={{gridColumn:"1/-1"}}/><Sel label="Mês da fatura" value={impMes} onChange={v=>setImpMes(Number(v))} options={MONTHS.map((m,i)=>({value:i,label:m}))}/><Sel label="Ano" value={impAno} onChange={v=>setImpAno(Number(v))} options={anos.map(a=>({value:a,label:String(a)}))}/></div>}/>
       {msg[0]==="!"&&<div role="alert" className="msg bad">{msg.slice(1)}</div>}
     </Janela>}
@@ -1532,9 +1629,9 @@ function App({user}){
       {tab==="inicio"&&<TabInicio extrato={extrato} fatura={fatura} categorias={categorias} cartoes={cartoes} orc={orcData} mesSel={mesSel} ano={ano} irPara={irPara} saldoTotal={saldoTotal} setTab={setTab} invId={invId}/>}
       {tab==="anual"&&<TabAnual fatura={fatura} invId={invId} extrato={extrato} categorias={categorias} saldoTotal={saldoTotal} calcSaldoBanco={calcSaldoBanco} bancos={bancos} ano={ano} setAno={setAno} anos={anos} abrirMes={m=>{setMesSel(m);setTab("mensal");}}/>}
       {tab==="mensal"&&<TabMensal extrato={extrato} orcamentos={orcamentos} categorias={categorias} mesSel={mesSel} setMesSel={setMesSel} ano={ano} setAno={setAno} anos={anos} planejar={planejar} setPlanejar={setPlanejar} fatura={fatura} invId={invId}/>}
-      {tab==="extrato"&&<TabExtrato extrato={extrato} setExtrato={setExtrato} categorias={categorias} bancos={bancos} calcSaldoBanco={calcSaldoBanco} mesSel={mesSel} ano={ano} irPara={irPara} soSemCat={soSemCat} catIni={catIni}/>}
+      {tab==="extrato"&&<TabExtrato extrato={extrato} setExtrato={setExtrato} categorias={categorias} bancos={bancos} calcSaldoBanco={calcSaldoBanco} mesSel={mesSel} ano={ano} irPara={irPara} soSemCat={soSemCat} catIni={catIni} fatura={fatura}/>}
       {tab==="invest"&&<TabInvest extrato={extrato} categorias={categorias} config={invest} setConfig={setInvest} ano={ano} setAno={setAno} anos={anos} abrirMes={(m,cat)=>{setMesSel(m);setTab("extrato",{cat});}} setTab={setTab}/>}
-      {tab==="cartao"&&<TabCartao fatura={fatura} setFatura={setFatura} categorias={categorias} cartoes={cartoes} setCartoes={setCartoes}/>}
+      {tab==="cartao"&&<TabCartao extrato={extrato} fatura={fatura} setFatura={setFatura} categorias={categorias} cartoes={cartoes} setCartoes={setCartoes}/>}
       {tab==="cadastro"&&<TabCadastro categorias={categorias} setCategorias={setCategorias} bancos={bancos} setBancos={setBancos} allData={{categorias,bancos,cartoes,extrato,fatura,orcData,invest}} restore={restoreBackup}/>}
     </main>
   </>);
