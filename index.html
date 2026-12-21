@@ -503,7 +503,7 @@ const Valor=({v})=><span className={"val num "+(v>0?"rec":"")}>{v>0?"+ ":v<0?"�
 function TabInicio({extrato,fatura,categorias,cartoes,orc,mesSel,ano,irPara,saldoTotal,setTab,invId}){
   const[aberta,setAberta]=useState(true);
   const r=resumoMes(extrato,categorias,orc,mesSel,ano,invId),ab=abrirFatura(extrato,fatura,categorias,mesSel,ano,invId);
-  const sobra=r.recReal-r.despReal;
+  const sobra=r.recReal-r.despReal-r.invReal;
   const{start,end}=getCiclo(mesSel,ano);
   const at=cicloAtual(),ehAtual=at.mi===mesSel&&at.ano===ano;
   const dias=ehAtual?Math.max(1,Math.round((end-new Date().setHours(12,0,0,0))/864e5)+1):0;
@@ -537,8 +537,8 @@ function TabInicio({extrato,fatura,categorias,cartoes,orc,mesSel,ano,irPara,sald
         </div>}
         <div className="stats" style={{gridTemplateColumns:"1fr 1fr"}}>
           <Stat label="Receitas" value={fmt(r.recReal)} sub={r.recPrev>0?`de ${fmt(r.recPrev)} previstos`:null}/>
-          <Stat label={sobra>=0?"Sobrou":"Faltou"} value={fmt(Math.abs(sobra))} cls={sobra<0?"neg":""} sub="receitas menos gastos"/>
-          <Stat label="Investido" value={fmt(r.invReal)} sub={r.invPrev>0?`de ${fmt(r.invPrev)} previstos`:"não conta como gasto"}/>
+          <Stat label="Investido" value={fmt(r.invReal)} sub={r.invPrev>0?`de ${fmt(r.invPrev)} previstos`:"guardado no mês"}/>
+          <Stat label={sobra>=0?"Sobrou":"Faltou"} value={fmt(Math.abs(sobra))} cls={sobra<0?"neg":""} sub="depois de gastar e investir"/>
           <Stat label="Saldo nas contas" value={fmt(saldoTotal)} cls={saldoTotal<0?"neg":""} sub="hoje, em todas as contas"/>
         </div>
       </div>
@@ -583,9 +583,9 @@ function TabAnual({extrato,fatura,invId,categorias,saldoTotal,calcSaldoBanco,ban
     const receitas=ext.filter(e=>categorias.find(c=>c.id===e.categoriaId)?.tipo==="receita").reduce((s,e)=>s+Math.abs(e.valor),0);
     const investido=ext.filter(e=>e.categoriaId===invId).reduce((s,e)=>s-e.valor,0);
     const despesas=ext.filter(e=>{if(e.categoriaId===invId)return false;const c=categorias.find(c=>c.id===e.categoriaId);return!c||c.tipo==="despesa";}).reduce((s,e)=>s+Math.abs(e.valor),0);
-    return{nome,mi,receitas,despesas,investido,saldo:receitas-despesas};
+    return{nome,mi,receitas,despesas,investido,saldo:receitas-despesas-investido};
   });
-  const totalR=meses.reduce((s,m)=>s+m.receitas,0),totalD=meses.reduce((s,m)=>s+m.despesas,0),totalI=meses.reduce((s,m)=>s+m.investido,0),res=totalR-totalD,folga=res-totalI;
+  const totalR=meses.reduce((s,m)=>s+m.receitas,0),totalD=meses.reduce((s,m)=>s+m.despesas,0),totalI=meses.reduce((s,m)=>s+m.investido,0),res=totalR-totalD-totalI;
   const abs12=MONTHS.map((_,mi)=>abrirFatura(extrato,fatura,categorias,mi,ano,invId)).filter(Boolean),temAb=abs12.length>0;
   const doAno=semTransf(extrato).filter(e=>cicloDaData(e.data)?.ano===ano);
   const cats=comOutras((aberta?abs12:[]).reduce(comFatura,categorias.filter(c=>c.tipo==="despesa"&&c.id!==invId).map(c=>({id:c.id,nome:c.nome,real:doAno.filter(e=>e.categoriaId===c.id).reduce((s,e)=>s+Math.abs(e.valor),0)}))).filter(c=>c.real>.005).sort((a,b)=>b.real-a.real),10);
@@ -597,8 +597,8 @@ function TabAnual({extrato,fatura,invId,categorias,saldoTotal,calcSaldoBanco,ban
     <div className="head"><h1>Ano de {ano}</h1><SeletorAno ano={ano} setAno={setAno} anos={anos}/></div>
     <Card><div className="stats">
       <Stat label="Ganhou" value={fmt(totalR)}/><Stat label="Gastou" value={fmt(totalD)} sub={vazio?null:"sem contar investimentos"}/>
-      <Stat label={res>=0?"Sobrou":"Faltou"} value={fmt(Math.abs(res))} cls={res<0?"neg":vazio?"":"pos"} sub={vazio?null:"antes de investir"}/>
-      <Stat label="Investiu" value={fmt(totalI)} sub={!totalI?null:folga>=0?`${fmt(folga)} ficaram na conta`:`${fmt(-folga)} a mais do que sobrou`}/>
+      <Stat label="Investiu" value={fmt(totalI)}/>
+      <Stat label={res>=0?"Sobrou":"Faltou"} value={fmt(Math.abs(res))} cls={res<0?"neg":vazio?"":"pos"} sub={vazio?null:"depois de gastar e investir"}/>
     </div></Card>
     <Card>
       <div className="card-h"><h2>Mês a mês</h2><div className="key"><span><i style={{background:"var(--rec)"}}/>Ganhou</span><span><i style={{background:"var(--desp)"}}/>Gastou</span><span><i style={{background:"var(--inv)"}}/>Investiu</span></div></div>
@@ -606,15 +606,15 @@ function TabAnual({extrato,fatura,invId,categorias,saldoTotal,calcSaldoBanco,ban
         <div className="plot" onMouseLeave={()=>setFoco(null)}>
           {[1,.75,.5,.25,0].map(k=><div key={k} className="grid" style={{bottom:`${k*100}%`,borderTopColor:k?undefined:"transparent"}}><span className="num">{eixo(teto*k)}</span></div>)}
           <div className="cols">{meses.map(m=>(<button key={m.mi} className={foco===m.mi?"on":""} aria-label={`${m.nome}: ganhou ${fmt(m.receitas)}, gastou ${fmt(m.despesas)}, investiu ${fmt(m.investido)}`} onMouseEnter={()=>setFoco(m.mi)} onFocus={()=>setFoco(m.mi)} onBlur={()=>setFoco(null)} onClick={()=>setFoco(m.mi)}><i style={{height:alt(m.receitas),background:"var(--rec)"}}/><i style={{height:alt(m.despesas),background:"var(--desp)"}}/><i style={{height:alt(m.investido),background:"var(--inv)"}}/></button>))}</div>
-          {f&&<div className="tip num" style={{left:`clamp(70px,${(foco+.5)/12*100}%,calc(100% - 90px))`}}><b>{f.nome}</b><div><span>Ganhou</span><span>{fmt(f.receitas)}</span></div><div><span>Gastou</span><span>{fmt(f.despesas)}</span></div><div><span>{f.saldo>=0?"Sobrou":"Faltou"}</span><span>{fmt(Math.abs(f.saldo))}</span></div><div><span>Investiu</span><span>{fmt(f.investido)}</span></div></div>}
+          {f&&<div className="tip num" style={{left:`clamp(70px,${(foco+.5)/12*100}%,calc(100% - 90px))`}}><b>{f.nome}</b><div><span>Ganhou</span><span>{fmt(f.receitas)}</span></div><div><span>Gastou</span><span>{fmt(f.despesas)}</span></div><div><span>Investiu</span><span>{fmt(f.investido)}</span></div><div><span>{f.saldo>=0?"Sobrou":"Faltou"}</span><span>{fmt(Math.abs(f.saldo))}</span></div></div>}
         </div>
         <div className="xax" aria-hidden="true">{MONTHS.map(m=><span key={m}>{m.slice(0,3)}</span>)}</div>
       </>}
     </Card>
     <div className="two">
       <Card><div className="card-h"><h2>Resumo por mês</h2></div>
-        <table className="ano"><thead><tr><th>Mês</th><th>Ganhou</th><th>Gastou</th><th>Sobrou</th><th>Investiu</th></tr></thead>
-        <tbody>{meses.map(m=>(<tr key={m.mi} className="tr-go"><td><button className="link" onClick={()=>abrirMes(m.mi)}>{m.nome}</button></td><td className="num">{fmtNum(m.receitas)}</td><td className="num">{fmtNum(m.despesas)}</td><td className={"num "+(m.saldo<0?"neg":m.saldo>0?"pos":"muted")} style={{fontWeight:600}}>{fmtNum(m.saldo)}</td><td className="num">{fmtNum(m.investido)}</td></tr>))}</tbody></table>
+        <table className="ano"><thead><tr><th>Mês</th><th>Ganhou</th><th>Gastou</th><th>Investiu</th><th>Sobrou</th></tr></thead>
+        <tbody>{meses.map(m=>(<tr key={m.mi} className="tr-go"><td><button className="link" onClick={()=>abrirMes(m.mi)}>{m.nome}</button></td><td className="num">{fmtNum(m.receitas)}</td><td className="num">{fmtNum(m.despesas)}</td><td className="num">{fmtNum(m.investido)}</td><td className={"num "+(m.saldo<0?"neg":m.saldo>0?"pos":"muted")} style={{fontWeight:600}}>{fmtNum(m.saldo)}</td></tr>))}</tbody></table>
       </Card>
       <div className="col">
         {cats.length>0&&<Card><div className="card-h"><h2>Gastos do ano por categoria</h2>{temAb&&<VerFatura aberta={aberta} set={setAberta}/>}</div><BarrasCat itens={cats}/></Card>}
@@ -699,7 +699,7 @@ function TabMensal({extrato,orcamentos,categorias,mesSel,setMesSel,ano,setAno,an
   const comSubs=categorias.filter(c=>(c.subcategorias||[]).length>0);
   const todasAbertas=comSubs.length>0&&comSubs.every(c=>expanded[c.id]);
   const somaSub=(cid,f)=>r.lanc.filter(e=>e.categoriaId===cid&&f(e.subcategoriaId)).reduce((s,e)=>s+(cid===invId?-e.valor:Math.abs(e.valor)),0);
-  const difR=r.recReal-r.despReal,difP=r.recPrev-r.despPrev;
+  const difR=r.recReal-r.despReal-r.invReal,difP=r.recPrev-r.despPrev-r.invPrev;
   const ir=(m,a)=>{setMesSel(m);setAno(a);};
   const linha=({key,nome,cor,sub,chave,prev,real,tipo,abre,aberto,soReal})=>{
     const dif=tipo==="despesa"?prev-real:real-prev,rot=tipo==="despesa"?"Resta":"Diferença";
@@ -738,8 +738,8 @@ function TabMensal({extrato,orcamentos,categorias,mesSel,setMesSel,ano,setAno,an
     <Card><div className="stats">
       <Stat label="Receitas" value={fmt(r.recReal)} sub={`Previsto ${fmt(r.recPrev)}`}/>
       <Stat label="Gastos" value={fmt(r.despReal)} sub={`Previsto ${fmt(r.despPrev)}`}/>
-      <Stat label={difR>=0?"Sobrou":"Faltou"} value={fmt(Math.abs(difR))} cls={difR<0?"neg":difR>0?"pos":""} sub={`Previsto ${fmt(difP)}, antes de investir`}/>
       <Stat label="Investido" value={fmt(r.invReal)} sub={`Previsto ${fmt(r.invPrev)}`}/>
+      <Stat label={difR>=0?"Sobrou":"Faltou"} value={fmt(Math.abs(difR))} cls={difR<0?"neg":difR>0?"pos":""} sub={`Previsto ${fmt(difP)}`}/>
     </div></Card>
     <div className="head"><p>Ciclo de {start.toLocaleDateString("pt-BR")} a {end.toLocaleDateString("pt-BR")}</p>{comSubs.length>0&&<button className="link" onClick={()=>setExpanded(todasAbertas?{}:Object.fromEntries(comSubs.map(c=>[c.id,true])))}>{todasAbertas?"Recolher subcategorias":"Mostrar subcategorias"}</button>}</div>
     {grupo("despesa","Gastos")}
