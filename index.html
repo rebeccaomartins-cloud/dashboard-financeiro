@@ -538,7 +538,11 @@ const CatSelect=({catId,subId,onCat,onSub,categorias,tipoFiltro,ocultaTransf})=>
 const Valor=({v})=><span className={"val num "+(v>0?"rec":"")}>{v>0?"+ ":v<0?"− ":""}{fmt(Math.abs(v||0))}</span>;
 
 // ── INÍCIO — resumo do mês ───────────────────────────────────────────────────
-function TabInicio({extrato,fatura,categorias,cartoes,orc,mesSel,ano,irPara,saldoTotal,setTab,invId}){
+// Conta de reserva: dinheiro com destino certo, não entra na soma das contas.
+// Vale a escolha feita no Cadastro; sem escolha, contas com nome "Reserva..." ficam fora.
+const ehReserva=b=>typeof b.foraDoTotal==="boolean"?b.foraDoTotal:/^\s*reserva/i.test(b.nome||"");
+
+function TabInicio({extrato,fatura,categorias,cartoes,orc,mesSel,ano,irPara,saldoTotal,temReserva,setTab,invId}){
   const[aberta,setAberta]=useState(true);
   const r=resumoMes(extrato,categorias,orc,mesSel,ano,invId),ab=abrirFatura(extrato,fatura,categorias,mesSel,ano,invId);
   const sobra=r.recReal-r.despReal-r.invReal;
@@ -577,7 +581,7 @@ function TabInicio({extrato,fatura,categorias,cartoes,orc,mesSel,ano,irPara,sald
           <Stat label="Receitas" value={fmt(r.recReal)} sub={r.recPrev>0?`de ${fmt(r.recPrev)} previstos`:null}/>
           <Stat label="Investido" value={fmt(r.invReal)} sub={r.invPrev>0?`de ${fmt(r.invPrev)} previstos`:"guardado no mês"}/>
           <Stat label={sobra>=0?"Sobrou":"Faltou"} value={fmt(Math.abs(sobra))} cls={sobra<0?"neg":""} sub="depois de gastar e investir"/>
-          <Stat label="Saldo nas contas" value={fmt(saldoTotal)} cls={saldoTotal<0?"neg":""} sub="hoje, em todas as contas"/>
+          <Stat label="Saldo nas contas" value={fmt(saldoTotal)} cls={saldoTotal<0?"neg":""} sub={temReserva?"hoje, sem contar reservas":"hoje, em todas as contas"}/>
         </div>
       </div>
     </section>
@@ -656,7 +660,7 @@ function TabAnual({extrato,fatura,invId,categorias,saldoTotal,calcSaldoBanco,ban
       </Card>
       <div className="col">
         {cats.length>0&&<Card><div className="card-h"><h2>Gastos do ano por categoria</h2>{temAb&&<VerFatura aberta={aberta} set={setAberta}/>}</div><BarrasCat itens={cats}/></Card>}
-        {bancos.length>0&&<Card><div className="card-h"><h2>Contas</h2><p className="num">Total {fmt(saldoTotal)}</p></div><div className="bars">{bancos.map(b=>{const sal=calcSaldoBanco[b.id]||0;return(<div key={b.id} style={{display:"flex",justifyContent:"space-between",gap:12}}><div><b style={{fontWeight:600}}>{b.nome}</b><div className="muted" style={{fontSize:13}}>Saldo inicial {fmt(b.saldoInicial||0)}</div></div><strong className={"num "+(sal<0?"neg":"")}>{fmt(sal)}</strong></div>);})}</div></Card>}
+        {bancos.length>0&&<Card><div className="card-h"><h2>Contas</h2><p className="num">Total{bancos.some(ehReserva)?" sem reservas":""} {fmt(saldoTotal)}</p></div><div className="bars">{bancos.map(b=>{const sal=calcSaldoBanco[b.id]||0;return(<div key={b.id} style={{display:"flex",justifyContent:"space-between",gap:12}}><div><b style={{fontWeight:600}}>{b.nome}</b><div className="muted" style={{fontSize:13}}>Saldo inicial {fmt(b.saldoInicial||0)}</div></div><strong className={"num "+(sal<0?"neg":"")}>{fmt(sal)}</strong></div>);})}</div></Card>}
       </div>
     </div>
   </>);
@@ -1506,6 +1510,7 @@ function TabCadastro({categorias,setCategorias,bancos,setBancos,allData,restore}
                 <input type="date" value={b.dataInicial||""} onChange={e=>updBanco(b.id,"dataInicial",e.target.value)} style={{background:C.surfaceAlt,border:`1px solid ${C.border}`,borderRadius:8,color:C.text,padding:"6px 10px",fontSize:13,outline:"none"}}/>
               </div>
               <div style={{fontSize:12.5,color:C.muted,fontWeight:600,paddingBottom:6}}>Saldo atual calculado automaticamente pelo extrato.</div>
+              <label style={{display:"flex",gap:8,alignItems:"center",fontSize:12.5,fontWeight:600,color:C.textMid,cursor:"pointer",flexBasis:"100%"}}><input type="checkbox" checked={ehReserva(b)} onChange={e=>updBanco(b.id,"foraDoTotal",e.target.checked)}/>É uma reserva: não somar no saldo das contas</label>
             </div>
           </div>
         </div>);})}
@@ -1614,7 +1619,7 @@ function App({user}){
     return map;
   },[bancos,extrato]);
 
-  const saldoTotal=Object.values(calcSaldoBanco).reduce((s,v)=>s+v,0);
+  const saldoTotal=bancos.reduce((s,b)=>ehReserva(b)?s:s+(calcSaldoBanco[b.id]||0),0);
   const anos=useMemo(()=>anosDisponiveis(extrato,orcData),[extrato,orcData]);
   const saveTimer=useRef(null);
   const restoreBackup=(d)=>{
@@ -1722,7 +1727,7 @@ function App({user}){
       </div>
     </div></header>
     <main className="page">
-      {tab==="inicio"&&<TabInicio extrato={extrato} fatura={fatura} categorias={categorias} cartoes={cartoes} orc={orcData} mesSel={mesSel} ano={ano} irPara={irPara} saldoTotal={saldoTotal} setTab={setTab} invId={invId}/>}
+      {tab==="inicio"&&<TabInicio extrato={extrato} fatura={fatura} categorias={categorias} cartoes={cartoes} orc={orcData} mesSel={mesSel} ano={ano} irPara={irPara} saldoTotal={saldoTotal} temReserva={bancos.some(ehReserva)} setTab={setTab} invId={invId}/>}
       {tab==="anual"&&<TabAnual fatura={fatura} invId={invId} extrato={extrato} categorias={categorias} saldoTotal={saldoTotal} calcSaldoBanco={calcSaldoBanco} bancos={bancos} ano={ano} setAno={setAno} anos={anos} abrirMes={m=>{setMesSel(m);setTab("mensal");}}/>}
       {tab==="mensal"&&<TabMensal extrato={extrato} orcamentos={orcamentos} categorias={categorias} mesSel={mesSel} setMesSel={setMesSel} ano={ano} setAno={setAno} anos={anos} planejar={planejar} setPlanejar={setPlanejar} fatura={fatura} invId={invId}/>}
       {tab==="extrato"&&<TabExtrato extrato={extrato} setExtrato={setExtrato} categorias={categorias} bancos={bancos} calcSaldoBanco={calcSaldoBanco} mesSel={mesSel} ano={ano} irPara={irPara} soSemCat={soSemCat} catIni={catIni} fatura={fatura}/>}
