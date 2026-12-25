@@ -1,5 +1,5 @@
 // Guarda o app no aparelho para abrir sem internet. Os arquivos do app vêm da rede sempre que ela existir.
-const C = "meu-plano-v3";
+const C = "meu-plano-v4";
 const BASE = ["./", "estilo.css", "app.js", "dados.js", "agenda.js", "regras.js", "manifest.webmanifest", "icone-180.png"];
 self.addEventListener("install", (e) => e.waitUntil(caches.open(C).then((c) => c.addAll(BASE)).then(() => self.skipWaiting())));
 self.addEventListener("activate", (e) => e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k.startsWith("meu-plano-") && k !== C).map((k) => caches.delete(k)))).then(() => self.clients.claim())));

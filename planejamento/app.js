@@ -39,18 +39,28 @@ const gravar = (p) => p.catch((e) => { console.error(e); avisar(e.code === "perm
 const plano = (mud) => gravar(B.gravarPlano(mud));
 const item = (k, id, v) => plano({ [k]: { [id]: v } });
 
-// Noites que chegaram do relógio. O que foi digitado à mão nunca é trocado
-const receberNoites = () => {
+// Noites e treinos que chegaram do relógio. O que foi digitado à mão nunca é trocado
+const receberRelogio = () => {
   if (!S.plano || !S.entrada?.length) return;
-  const l = S.entrada, sono = {}; S.entrada = [];
-  for (const { id, noite } of l) {
-    const ds = id.slice(5), n = R.lerNoite(noite, ds), x = m("sono")[ds];
-    if (n && (!x || x.auto)) sono[ds] = n;
+  const l = S.entrada.map((x) => ({ ...x, tipo: x.id.split("-")[0], ds: x.id.slice(-10) })).sort((a, b) => a.ds.localeCompare(b.ds)), em = new Date().toTimeString().slice(0, 5), mud = {};
+  // Mapa vazio no Firestore substituiria tudo o que já existe: cada parte só vai quando tem algo
+  const por = (k, id, v) => { (mud[k] ||= {})[id] = { ...mud[k][id], ...v }; };
+  S.entrada = [];
+  for (const { tipo, ds, noite } of l) {
+    if (tipo === "sono") {
+      const n = R.lerNoite(noite, ds), x = m("sono")[ds];
+      if (n && (!x || x.auto)) por("sono", ds, n);
+      mud.relogio = { dia: ds, em, leu: !!n };
+    } else if (tipo === "treino") {
+      const t = R.treinoDoDia(lista("treinos"), ds);
+      if (t.id) por("treinos", t.id, { feitos: { ...mud.treinos?.[t.id]?.feitos, [ds]: true } });
+      if (t.qual) (mud.treinoQual ||= {})[ds] = true;
+      lista("habitos").filter((h) => h.relogio).forEach((h) => por("habitos", h.id, { marcas: { ...mud.habitos?.[h.id]?.marcas, [ds]: true } }));
+      mud.relogioTreino = { dia: ds, em };
+    }
   }
-  const ult = l.map((x) => x.id).sort().pop().slice(5);
-  // Mapa vazio no Firestore substituiria todas as noites: só vai quando tem algo
-  // Só apaga da caixa de entrada depois que a noite estiver salva na nuvem
-  gravar(B.gravarPlano({ ...(Object.keys(sono).length ? { sono } : {}), relogio: { dia: ult, em: new Date().toTimeString().slice(0, 5), leu: !!R.lerNoite(l.find((x) => x.id.endsWith(ult)).noite, ult) } }).then(() => Promise.all(l.map((x) => B.apagarEntrada(x.id)))));
+  // Só apaga da caixa de entrada depois que estiver salvo na nuvem
+  gravar(B.gravarPlano(mud).then(() => Promise.all(l.map((x) => B.apagarEntrada(x.id)))));
 };
 
 // ── Peças ──
@@ -88,6 +98,10 @@ const limite = (r) => { const f = r.despesa.prev - r.despesa.real; return f < 0 
 
 // ── Telas ──
 const T = {};
+const qualTreino = () => {
+  const h = hoje(), ts = lista("treinos");
+  return Object.keys(m("treinoQual")).filter((d) => d <= h && d >= mais(h, -6)).sort().map((d) => { const l = ts.filter((t) => !t.feitos?.[d]); return l.length ? card(`Você treinou ${esc(quando(d))}. Qual foi?`, `<div class="btns">${l.map((t) => `<button class="btn fraco" data-a="foiEste" data-id="${t.id}" data-ds="${d}">${esc(t.nome)}</button>`).join("")}</div>`, link("Nenhum destes", "foiEste", `data-ds="${d}"`)) : ""; }).join("");
+};
 T.hoje = () => {
   const h = hoje(), hs = lista("habitos").filter((x) => R.habitoHoje(x, h)), dia = doDiaTudo(h);
   const atr = todas().map((x) => ({ ...x, ds: R.atraso(x.t, h) })).filter((x) => x.ds).sort(ordData);
@@ -104,7 +118,7 @@ T.hoje = () => {
     + (atr.length ? card(`Ficou para trás (${atr.length})`, atr.map((x) => linha(x, { data: 1 })).join(""), atr.some((x) => !R.repete(x.t)) ? link("Passar para hoje", "passar") : "") : "")
     + card("Hoje", dia.map((x) => x.html).join("") + antigas.join("") || vazio("Nada marcado para hoje."), link("Adicionar", "nova", `data-ds="${h}"`))
     + (hs.length ? card("Hábitos", `<div class="habs">${hs.map((x) => `<button class="hab" style="--c:${cor(x.cor)}" data-a="habito" data-id="${x.id}" data-ds="${h}" aria-pressed="${!!x.marcas?.[h]}"><i>${ic("ok", 14)}</i>${esc(x.nome)}</button>`).join("")}</div>`, link("Ver todos", "tab", 'data-v="habitos"')) : lista("habitos").length ? "" : card("Hábitos", vazio("Escolha o que você quer manter todo dia.") + link("Criar hábito", "novoHabito")))
-    + (tr.length ? card("Treino de hoje", tr.map((t) => `<div class="linha${t.feitos?.[h] ? " feita" : ""}" style="--c:var(--desp)">${mk(t.feitos?.[h], "treinei", `data-id="${t.id}" data-ds="${h}"`, t.nome)}<button class="tx" data-a="tela" data-v="treinos"><b>${esc(t.nome)}</b></button></div>`).join("")) : "")
+    + qualTreino() + (tr.length ? card("Treino de hoje", tr.map((t) => `<div class="linha${t.feitos?.[h] ? " feita" : ""}" style="--c:var(--desp)">${mk(t.feitos?.[h], "treinei", `data-id="${t.id}" data-ds="${h}"`, t.nome)}<button class="tx" data-a="tela" data-v="treinos"><b>${esc(t.nome)}</b></button></div>`).join("")) : "")
     + din
     + (sem.length ? card("Sem data", sem.map((x) => linha(x)).join("")) : "")
     + (m("sono")[h] || S.erroPlano ? "" : `<button class="faixa" data-a="sono" data-ds="${h}"><span>Como você dormiu?</span><b style="color:var(--accent)">Registrar</b></button>`);
@@ -213,9 +227,10 @@ T.notas = () => {
 T.treinos = () => {
   const h = hoje(), s = R.segunda(h), ts = lista("treinos"), dd = Array.from({ length: 7 }, (_, i) => mais(s, i));
   const sem = Array.from({ length: 8 }, (_, i) => { const a = mais(s, (i - 7) * 7), b = mais(a, 6); return { a, n: ts.reduce((q, t) => q + Object.entries(t.feitos || {}).filter(([d, v]) => v && d >= a && d <= b).length, 0) }; }), mx = Math.max(1, ...sem.map((x) => x.n));
-  return topo("Treinos", "", 1) + (ts.length ? card("Esta semana", ts.map((t) => `<div style="margin-top:10px"><b>${esc(t.nome)}</b><div class="sem">${dd.map((d) => `<button data-a="treinei" data-id="${t.id}" data-ds="${d}" ${d > h ? "disabled" : ""} aria-pressed="${!!t.feitos?.[d]}" class="${(t.dias || []).includes(R.dow(d)) ? "" : "fora"}" aria-label="${esc(t.nome)}, ${DIAS[R.dow(d)]}"><small style="color:inherit">${DIAS[R.dow(d)]}</small>${t.feitos?.[d] ? ic("ok", 16) : +d.slice(8)}</button>`).join("")}</div></div>`).join("") + "<small>Toque no dia em que você treinou.</small>") : card("", vazio("Monte seu treino e escolha os dias da semana.")))
+  return topo("Treinos", "", 1) + qualTreino() + (ts.length ? card("Esta semana", ts.map((t) => `<div style="margin-top:10px"><b>${esc(t.nome)}</b><div class="sem">${dd.map((d) => `<button data-a="treinei" data-id="${t.id}" data-ds="${d}" ${d > h ? "disabled" : ""} aria-pressed="${!!t.feitos?.[d]}" class="${(t.dias || []).includes(R.dow(d)) ? "" : "fora"}" aria-label="${esc(t.nome)}, ${DIAS[R.dow(d)]}"><small style="color:inherit">${DIAS[R.dow(d)]}</small>${t.feitos?.[d] ? ic("ok", 16) : +d.slice(8)}</button>`).join("")}</div></div>`).join("") + "<small>Toque no dia em que você treinou.</small>") : card("", vazio("Monte seu treino e escolha os dias da semana.")))
     + (sem.some((x) => x.n) ? card("Treinos por semana", `<div class="cols" style="--c:var(--desp)">${sem.map((x) => `<div><b>${x.n || ""}</b><i class="${x.n ? "" : "z"}" style="height:${x.n / mx * 100}%"></i><span>${+x.a.slice(8)}/${+x.a.slice(5, 7)}</span></div>`).join("")}</div>`) : "")
-    + ts.map((t) => card(esc(t.nome), `<small>${(t.dias || []).map((d) => DIAS[d]).join(", ") || "sem dia fixo"}</small>${t.ex ? `<ul class="ex">${t.ex.split("\n").filter((e) => e.trim()).map((e) => `<li>${esc(e)}</li>`).join("")}</ul>` : ""}`, link("Editar", "treino", `data-id="${t.id}"`))).join("") + novoBt("Novo treino", "treino");
+    + ts.map((t) => card(esc(t.nome), `<small>${(t.dias || []).map((d) => DIAS[d]).join(", ") || "sem dia fixo"}</small>${t.ex ? `<ul class="ex">${t.ex.split("\n").filter((e) => e.trim()).map((e) => `<li>${esc(e)}</li>`).join("")}</ul>` : ""}`, link("Editar", "treino", `data-id="${t.id}"`))).join("") + novoBt("Novo treino", "treino")
+    + card("Apple Watch", `<p class="muted">${S.plano?.relogioTreino ? `Último treino recebido: ${esc(quando(S.plano.relogioTreino.dia))}, às ${esc(S.plano.relogioTreino.em)}.` : "Quando o atalho estiver pronto, o treino do dia é marcado sozinho ao encerrar no relógio."}</p>`);
 };
 T.sono = () => {
   const h = hoje(), s = m("sono"), d = Array.from({ length: 14 }, (_, i) => mais(h, i - 13)), v = d.filter((x) => s[x]), vq = v.filter((x) => s[x].q), md = (f) => v.reduce((a, x) => a + f(s[x]), 0) / (v.length || 1), mx = Math.max(9, ...v.map((x) => R.horasSono(s[x])));
@@ -321,8 +336,9 @@ const formHabito = (id) => {
   const h = m("habitos")[id] || {}, hj = hoje();
   abrir(id ? "Ajustar hábito" : "Novo hábito", campo("Hábito", "nome", h.nome, "text", 'placeholder="Beber 2 litros de água"') + chips("Dias", "dias", DIASOP, h.dias || [0, 1, 2, 3, 4, 5, 6], 1)
     + `<fieldset><legend>Cor</legend><div class="chips">${CORES.map((c, i) => `<label class="cor" style="--c:${c}"><input type="radio" name="cor" value="${c}" aria-label="Cor ${i + 1}" ${c === (h.cor || CORES[lista("habitos").length % 6]) ? "checked" : ""}/><span></span></label>`).join("")}</div></fieldset>`
+    + `<fieldset><legend>Apple Watch</legend><div class="chips"><label><input type="checkbox" name="relogio" ${h.relogio ? "checked" : ""}/><span>Marcar quando eu treinar</span></label></div></fieldset>`
     + (id ? `<fieldset><legend>Marcar outros dias</legend><div class="sem">${[1, 2, 3, 4, 5, 6, 0].map((d) => `<span>${DIAS[d]}</span>`).join("")}${Array.from({ length: 28 }, (_, i) => mais(R.segunda(hj), i - 21)).map((d) => `<button type="button" data-a="habitoDia" data-id="${id}" data-ds="${d}" aria-pressed="${!!h.marcas?.[d]}" ${d > hj ? 'disabled class="fora"' : ""}>${+d.slice(8)}</button>`).join("")}</div></fieldset>` : ""),
-    (d, fd) => { const dias = fd.getAll("dias").map(Number); if (!d.nome.trim()) return "Dê um nome ao hábito."; if (!dias.length) return "Escolha pelo menos um dia."; item("habitos", id || R.novoId(), { nome: d.nome.trim(), dias, cor: d.cor, ...(id ? {} : { criado: hj }) }); },
+    (d, fd) => { const dias = fd.getAll("dias").map(Number); if (!d.nome.trim()) return "Dê um nome ao hábito."; if (!dias.length) return "Escolha pelo menos um dia."; item("habitos", id || R.novoId(), { nome: d.nome.trim(), dias, cor: d.cor, relogio: !!d.relogio, ...(id ? {} : { criado: hj }) }); },
     { foco: id ? "" : "nome", extra: exc("habitos", id) });
 };
 const formMeta = (id) => {
@@ -409,6 +425,7 @@ const Q = {
   notaTarefa: (d) => { const [a, ...r] = m("notas")[d.id].t.split("\n"); formTarefa("", { titulo: a, nota: r.join("\n").trim() }, "", d.id); },
   notaCompra: (d) => { const n = m("notas")[d.id], ids = n.t.split("\n").filter((x) => x.trim()).map((x, i) => [R.novoId() + i, { t: x.replace(/^\s*[-•*]\s*/, "").trim(), ok: false }]); plano({ compras: Object.fromEntries(ids), notas: { [d.id]: null } }); avisar("Foi para as compras.", "Desfazer", () => plano({ compras: Object.fromEntries(ids.map(([k]) => [k, null])), notas: { [d.id]: n } })); },
   treino: (d) => formTreino(d.id || ""), treinei: (d) => item("treinos", d.id, { feitos: { [d.ds]: !m("treinos")[d.id].feitos?.[d.ds] } }),
+  foiEste: (d) => plano({ treinoQual: { [d.ds]: null }, ...(d.id ? { treinos: { [d.id]: { feitos: { [d.ds]: true } } } } : {}) }),
   relogio: formRelogio,
   copiar: (d, el) => navigator.clipboard.writeText(d.v).then(() => { el.textContent = "Copiado"; }, () => { el.textContent = "Não copiou. Tente de novo."; }),
   sono: (d) => formSono(d.ds), estudo: (d) => formEstudo(d.id || ""),
@@ -444,10 +461,10 @@ try {
       if (r.erro) { S[E] = r.erro; S[nome] = null; }
       else if (!r.existe && r.local && !r.pendente) return; // sem resposta da nuvem ainda
       else { S[E] = ""; S[nome] = r.dados; S.pend[nome] = r.pendente; }
-      if (nome === "plano") receberNoites();
+      if (nome === "plano") receberRelogio();
       desenhar();
     });
-    if (u) { const p = parar, q = B.ouvirRelogio((l) => { S.erroRelogio = ""; S.entrada = l; receberNoites(); }, (e) => { S.erroRelogio = e; }); parar = () => { p(); q(); }; }
+    if (u) { const p = parar, q = B.ouvirRelogio((l) => { S.erroRelogio = ""; S.entrada = l; receberRelogio(); }, (e) => { S.erroRelogio = e; }); parar = () => { p(); q(); }; }
     desenhar();
   });
 } catch (e) {

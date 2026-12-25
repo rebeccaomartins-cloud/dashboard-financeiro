@@ -75,6 +75,14 @@ export const lerNoite = (txt, ds) => {
   return n ? { dormiu: hm(n.a), acordou: hm(n.b), min: n.min, auto: true } : null;
 };
 
+// ── Treino avisado pelo relógio: qual dos cadastrados foi? { qual: true } quando só a dona sabe ──
+export const treinoDoDia = (ts, ds) => {
+  const dia = ts.filter((t) => (t.dias || []).includes(dow(ds)));
+  if (!dia.length && ts.some((t) => t.feitos?.[ds])) return {};
+  const l = (dia.length ? dia : ts).filter((t) => !t.feitos?.[ds]);
+  return l.length === 1 ? { id: l[0].id } : l.length ? { qual: true } : {};
+};
+
 // ── Dinheiro: mesmas contas da tela Mensal do dashboard ──
 const TRANSF = "__transferencia__";
 export const semAcento = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
