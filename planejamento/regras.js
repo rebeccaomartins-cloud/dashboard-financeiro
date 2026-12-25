@@ -91,3 +91,21 @@ export const lerValor = (s) => {
   else { const p = t.split("."); if (p.length > 2 || (p.length === 2 && p[1].length === 3)) t = p.join(""); }
   return Math.round((parseFloat(t) || 0) * 100) / 100;
 };
+// Livre de verdade: saldo das contas (sem reservas) + previsto que falta entrar − previsto que falta sair
+export const saldo = (fin) => {
+  const v = {}, ini = {};
+  for (const b of fin.bancos || []) { v[b.id] = b.saldoInicial || 0; ini[b.id] = b.dataInicial || ""; }
+  for (const e of fin.extrato || []) {
+    if (ini[e.bancoId] && e.data && e.data < ini[e.bancoId]) continue;
+    if (e.bancoId in v) v[e.bancoId] += e.valor;
+    const p = e.transferenciaParaId;
+    if (e.categoriaId === TRANSF && p in v && (!ini[p] || !e.data || e.data >= ini[p])) v[p] += Math.abs(e.valor);
+  }
+  const reserva = (b) => (typeof b.foraDoTotal === "boolean" ? b.foraDoTotal : /^\s*reserva/i.test(b.nome || ""));
+  return (fin.bancos || []).reduce((s, b) => (reserva(b) ? s : s + v[b.id]), 0);
+};
+export const livre = (r, sal) => {
+  const falta = (f) => r.lista.filter(f).map((c) => ({ nome: c.nome, v: Math.round((c.prev - c.real) * 100) / 100 })).filter((c) => c.v > 0).sort((a, b) => b.v - a.v);
+  const sair = falta((c) => c.tipo !== "receita"), entrar = falta((c) => c.tipo === "receita"), soma = (l) => l.reduce((s, c) => s + c.v, 0);
+  return { sal, sair, entrar, livre: Math.round((sal + soma(entrar) - soma(sair)) * 100) / 100 };
+};

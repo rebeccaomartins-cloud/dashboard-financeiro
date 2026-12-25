@@ -70,6 +70,8 @@ const abertas = (f) => todas(f).map((x) => ({ ...x, ds: R.atraso(x.t) || R.proxi
 const adicionar = (k, ph) => `<form class="addl" data-f="${k}"><input id="add-${k}" name="t" placeholder="${ph}" aria-label="${ph}" autocomplete="off" enterkeyhint="done"/><button class="btn" aria-label="Adicionar">${ic("mais", 18)}</button></form>`;
 const horas = (x) => { const q = Math.round(x * 60); return `${Math.floor(q / 60)}h${String(q % 60).padStart(2, "0")}`; };
 
+const limite = (r) => { const f = r.despesa.prev - r.despesa.real; return f < 0 ? `Passou ${fmt(-f)} do limite do orçamento` : `Falta ${fmt(f)} para o limite do orçamento`; };
+
 // ── Telas ──
 const T = {};
 T.hoje = () => {
@@ -81,8 +83,8 @@ T.hoje = () => {
   const tr = lista("treinos").filter((t) => (t.dias || []).includes(R.dow(h)));
   let din = "";
   if (S.fin) {
-    const c = R.ciclo(h), r = R.resumo(S.fin, c), resta = r.despesa.prev - r.despesa.real, n = R.dif(h, R.fimCiclo(c)) + 1;
-    din = card("Dinheiro do mês", r.despesa.prev ? `<p class="${resta < 0 ? "neg" : ""}"><b class="num" style="font-size:22px">${fmt(Math.abs(resta))}</b> ${resta < 0 ? "acima do previsto" : "ainda dá para gastar"}</p><small>${resta > 0 ? `Cerca de ${fmt(resta / n)} por dia até ${dataBr(R.fimCiclo(c))}` : `O mês vai até ${dataBr(R.fimCiclo(c))}`}</small>` : vazio("Este mês ainda não tem previsto preenchido."), link("Ver orçamento", "tab", 'data-v="dinheiro"'));
+    const c = R.ciclo(h), r = R.resumo(S.fin, c), l = R.livre(r, R.saldo(S.fin)), ate = dataBr(R.fimCiclo(c));
+    din = card("Dinheiro do mês", r.despesa.prev ? `<p class="${l.livre < 0 ? "neg" : ""}"><b class="num" style="font-size:22px">${fmt(Math.abs(l.livre))}</b> ${l.livre < 0 ? `vai faltar até ${ate}` : "livre de verdade"}</p><small>${l.livre > 0 ? `Para gastos fora do plano, até ${ate}. ` : ""}${limite(r)}</small>` : vazio("Este mês ainda não tem previsto preenchido."), link("Ver orçamento", "tab", 'data-v="dinheiro"'));
   }
   return topo(D(h).toLocaleDateString("pt-BR", { weekday: "long" }).replace(/^./, (x) => x.toUpperCase()), D(h).toLocaleDateString("pt-BR", { day: "numeric", month: "long" }) + (tot ? `, ${fz} de ${tot} feitas` : "")) + semRegra()
     + (atr.length ? card(`Ficou para trás (${atr.length})`, atr.map((x) => linha(x, { data: 1 })).join(""), atr.some((x) => !R.repete(x.t)) ? link("Passar para hoje", "passar") : "") : "")
@@ -120,7 +122,7 @@ const faltaCopiar = (c) => { const mud = {}, orc = S.fin.orcData || {}; for (con
 T.dinheiro = () => {
   if (S.erroFin) return topo("Dinheiro") + `<p class="faixa ruim" role="alert">${S.erroFin === "permission-denied" ? "Esta conta não tem acesso aos dados." : "Não consegui carregar os dados. Confira a internet."}</p>`;
   if (!S.fin) return topo("Dinheiro") + '<p class="muted">Carregando…</p>';
-  const c = S.ciclo, r = R.resumo(S.fin, c), h = hoje(), at = R.ciclo(h), pos = (c.ano - at.ano) * 12 + c.mi - at.mi, d = r.despesa, resta = d.prev - d.real, n = R.dif(h, R.fimCiclo(c)) + 1;
+  const c = S.ciclo, r = R.resumo(S.fin, c), h = hoje(), at = R.ciclo(h), pos = (c.ano - at.ano) * 12 + c.mi - at.mi, d = r.despesa, resta = d.prev - d.real, lv = pos === 0 && d.prev > 0 ? R.livre(r, R.saldo(S.fin)) : null;
   const ant = R.outroCiclo(c, -1), copiar = Object.keys(faltaCopiar(c)).length > r.lista.flatMap((x) => x.linhas).filter((l) => l.prev).length, sobra = r.receita.prev - d.prev - r.invest.prev, passou = d.prev > 0 && resta < 0 && pos <= 0;
   const umaCat = (x) => {
     const f = x.prev - x.real, desp = x.tipo === "despesa", ruim = desp && x.prev && f < 0;
@@ -132,7 +134,9 @@ T.dinheiro = () => {
   const nome = (l, id) => (S.fin[l] || []).find((x) => x.id === id)?.nome || "";
   return topo("Dinheiro")
     + `<div class="passo"><button class="ic" data-a="mes" data-n="-1" aria-label="Mês anterior">${ic("esq")}</button><span style="text-align:center"><b>${MESES[c.mi]} ${c.ano}</b><br><small>${dataBr(R.iniCiclo(c))} a ${dataBr(R.fimCiclo(c))}</small></span><button class="ic" data-a="mes" data-n="1" aria-label="Próximo mês">${ic("dir")}</button></div>`
-    + `<section class="card"><p class="muted">${pos > 0 ? "Previsto para gastar" : passou ? "Passou do previsto" : pos < 0 ? "Sobrou do previsto" : "Ainda dá para gastar"}</p><p class="grande num ${passou ? "neg" : ""}">${fmt(pos > 0 ? d.prev : d.prev ? Math.abs(resta) : 0)}</p>${d.prev ? barra(d.real / d.prev * 100, passou ? "bad" : "desp") : ""}<small>Gastou ${fmt(d.real)}${d.prev ? ` de ${fmt(d.prev)}` : ", sem previsto preenchido"}${pos === 0 && resta > 0 ? `. Cerca de ${fmt(resta / n)} por dia` : ""}</small>
+    + `<section class="card">${lv ? `<p class="muted">${lv.livre < 0 ? "Vai faltar até o fim do mês" : "Livre de verdade"}</p><p class="grande num ${lv.livre < 0 ? "neg" : ""}">${fmt(Math.abs(lv.livre))}</p><small>${lv.livre > 0 ? "Para gastos fora do plano" : "Se tudo sair como planejado"}, até ${dataBr(R.fimCiclo(c))}</small>
+    <ul class="conta"><li><span>Na conta hoje</span><b class="num">${fmt(lv.sal)}</b></li>${lv.entrar.map((x) => `<li><span>${esc(x.nome)}, a receber</span><b class="num">+ ${fmt(x.v)}</b></li>`).join("")}${lv.sair.map((x) => `<li><span>${esc(x.nome)}, ainda vai sair</span><b class="num">− ${fmt(x.v)}</b></li>`).join("")}</ul>`
+      : `<p class="muted">${pos > 0 ? "Previsto para gastar" : passou ? "Passou do previsto" : d.prev ? "Sobrou do previsto" : "Gasto no mês"}</p><p class="grande num ${passou ? "neg" : ""}">${fmt(pos > 0 ? d.prev : d.prev ? Math.abs(resta) : d.real)}</p>`}${d.prev ? barra(d.real / d.prev * 100, passou ? "bad" : "desp") : ""}<small>Gastou ${fmt(d.real)}${d.prev ? ` de ${fmt(d.prev)}` : ", sem previsto preenchido"}${lv ? `. ${limite(r)}` : ""}</small>
     <div class="tres"><div><small>Receitas</small><b class="num">${fmt(r.receita.prev)}</b></div><div><small>Investir</small><b class="num">${fmt(r.invest.prev)}</b></div><div><small>Sobra prevista</small><b class="num ${sobra < 0 ? "neg" : ""}">${fmt(sobra)}</b></div></div></section>`
     + `<button class="btn cheio" data-a="gasto">${ic("mais", 18)}Lançar gasto ou entrada</button>`
     + (copiar ? `<div class="faixa"><span>Falta preencher ${MESES[c.mi].toLowerCase()}.</span>${link(`Copiar de ${MESES[ant.mi].toLowerCase()}`, "copiarOrc")}</div>` : "")
