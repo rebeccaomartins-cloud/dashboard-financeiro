@@ -39,6 +39,20 @@ const gravar = (p) => p.catch((e) => { console.error(e); avisar(e.code === "perm
 const plano = (mud) => gravar(B.gravarPlano(mud));
 const item = (k, id, v) => plano({ [k]: { [id]: v } });
 
+// Noites que chegaram do relógio. O que foi digitado à mão nunca é trocado
+const receberNoites = () => {
+  if (!S.plano || !S.entrada?.length) return;
+  const l = S.entrada, sono = {}; S.entrada = [];
+  for (const { id, noite } of l) {
+    const ds = id.slice(5), n = R.lerNoite(noite, ds), x = m("sono")[ds];
+    if (n && (!x || x.auto)) sono[ds] = n;
+  }
+  const ult = l.map((x) => x.id).sort().pop().slice(5);
+  // Mapa vazio no Firestore substituiria todas as noites: só vai quando tem algo
+  // Só apaga da caixa de entrada depois que a noite estiver salva na nuvem
+  gravar(B.gravarPlano({ ...(Object.keys(sono).length ? { sono } : {}), relogio: { dia: ult, em: new Date().toTimeString().slice(0, 5), leu: !!R.lerNoite(l.find((x) => x.id.endsWith(ult)).noite, ult) } }).then(() => Promise.all(l.map((x) => B.apagarEntrada(x.id)))));
+};
+
 // ── Peças ──
 const estado = () => { const p = S.pend.fin || S.pend.plano; return !navigator.onLine ? '<span class="estado ruim">Sem internet</span>' : p ? '<span class="estado">Salvando</span>' : ""; };
 const topo = (t, sub, volta) => `<header class="topo">${volta ? `<button class="ic" data-a="voltar" aria-label="Voltar">${ic("esq")}</button>` : ""}<h1>${esc(t)}${sub ? `<small class="muted">${esc(sub)}</small>` : ""}</h1>${estado()}</header>`;
@@ -204,10 +218,11 @@ T.treinos = () => {
     + ts.map((t) => card(esc(t.nome), `<small>${(t.dias || []).map((d) => DIAS[d]).join(", ") || "sem dia fixo"}</small>${t.ex ? `<ul class="ex">${t.ex.split("\n").filter((e) => e.trim()).map((e) => `<li>${esc(e)}</li>`).join("")}</ul>` : ""}`, link("Editar", "treino", `data-id="${t.id}"`))).join("") + novoBt("Novo treino", "treino");
 };
 T.sono = () => {
-  const h = hoje(), s = m("sono"), d = Array.from({ length: 14 }, (_, i) => mais(h, i - 13)), v = d.filter((x) => s[x]), md = (f) => v.reduce((a, x) => a + f(s[x]), 0) / (v.length || 1), mx = Math.max(9, ...v.map((x) => R.horasSono(s[x])));
-  return topo("Sono", "", 1) + (v.length ? card("Últimas 14 noites", `<p class="grande num">${horas(md(R.horasSono))}</p><small>em média por noite, qualidade ${md((x) => x.q || 0).toFixed(1).replace(".", ",")} de 5</small><div class="cols" style="--c:var(--estudos)">${d.map((x) => { const y = s[x] ? R.horasSono(s[x]) : 0; return `<div><b>${y ? Math.round(y) : ""}</b><i class="${y ? "" : "z"}" style="height:${y / mx * 100}%"></i><span>${+x.slice(8)}</span></div>`; }).join("")}</div>`) : card("", vazio("Registre a noite de hoje para começar a ver seu padrão.")))
+  const h = hoje(), s = m("sono"), d = Array.from({ length: 14 }, (_, i) => mais(h, i - 13)), v = d.filter((x) => s[x]), vq = v.filter((x) => s[x].q), md = (f) => v.reduce((a, x) => a + f(s[x]), 0) / (v.length || 1), mx = Math.max(9, ...v.map((x) => R.horasSono(s[x])));
+  return topo("Sono", "", 1) + (v.length ? card("Últimas 14 noites", `<p class="grande num">${horas(md(R.horasSono))}</p><small>em média por noite${vq.length ? `, qualidade ${(vq.reduce((a, x) => a + s[x].q, 0) / vq.length).toFixed(1).replace(".", ",")} de 5` : ""}</small><div class="cols" style="--c:var(--estudos)">${d.map((x) => { const y = s[x] ? R.horasSono(s[x]) : 0; return `<div><b>${y ? Math.round(y) : ""}</b><i class="${y ? "" : "z"}" style="height:${y / mx * 100}%"></i><span>${+x.slice(8)}</span></div>`; }).join("")}</div>`) : card("", vazio("Registre a noite de hoje para começar a ver seu padrão.")))
     + `<button class="btn ${s[h] ? "fraco" : ""} cheio" data-a="sono" data-ds="${h}">${s[h] ? "Editar esta noite" : "Registrar esta noite"}</button>`
-    + (v.length ? card("Noites", Object.keys(s).sort().reverse().slice(0, 14).map((x) => `<button class="cat" data-a="sono" data-ds="${x}"><b>${esc(quando(x))}</b><span class="num">${horas(R.horasSono(s[x]))}</span><small>${esc(s[x].dormiu)} às ${esc(s[x].acordou)}, qualidade ${esc(s[x].q)} de 5${s[x].nota ? `. ${esc(s[x].nota)}` : ""}</small></button>`).join("")) : "");
+    + (v.length ? card("Noites", Object.keys(s).sort().reverse().slice(0, 14).map((x) => `<button class="cat" data-a="sono" data-ds="${x}"><b>${esc(quando(x))}</b><span class="num">${horas(R.horasSono(s[x]))}</span><small>${esc(s[x].dormiu)} às ${esc(s[x].acordou)}, ${s[x].q ? `qualidade ${esc(s[x].q)} de 5` : "sem nota"}${s[x].auto ? ", do relógio" : ""}${s[x].nota ? `. ${esc(s[x].nota)}` : ""}</small></button>`).join("")) : "")
+    + card("Apple Watch", `<p class="muted">${S.plano?.relogio ? `Último envio: ${esc(quando(S.plano.relogio.dia))}, recebido às ${esc(S.plano.relogio.em)}. ${S.plano.relogio.leu ? "Noite lida." : "Chegou sem uma noite que desse para ler."}` : "Receba o sono do app Saúde sem digitar."}</p>`, link(S.plano?.chaveSono ? "Ver ligação" : "Ligar", "relogio"));
 };
 T.estudos = () => {
   const l = lista("estudos").sort((a, b) => (a.feito >= a.total) - (b.feito >= b.total)), t = abertas((x) => x.area === "estudos");
@@ -322,7 +337,15 @@ const formNota = (id) => abrir(id ? "Editar nota" : "Anotar", texto("Sua nota", 
 const formTreino = (id) => { const x = m("treinos")[id] || {}; abrir(id ? "Editar treino" : "Novo treino", campo("Nome", "nome", x.nome, "text", 'placeholder="Treino A, caminhada…"') + chips("Dias da semana", "dias", DIASOP, x.dias || [], 1) + texto("Exercícios, um por linha", "ex", x.ex, 'rows="6" placeholder="Agachamento 3x12, 20 kg"'), (d, fd) => { if (!d.nome.trim()) return "Dê um nome ao treino."; item("treinos", id || R.novoId(), { nome: d.nome.trim(), dias: fd.getAll("dias").map(Number), ex: d.ex.trim() }); }, { foco: id ? "" : "nome", extra: exc("treinos", id) }); };
 const formSono = (ds) => {
   const s = m("sono"), x = s[ds] || {}, p = s[Object.keys(s).sort().pop()] || {};
-  abrir(ds === hoje() ? "Esta noite" : `Noite até ${quando(ds)}`, campo("Dormi às", "dormiu", x.dormiu || p.dormiu || "23:00", "time", "", "meio") + campo("Acordei às", "acordou", x.acordou || p.acordou || "07:00", "time", "", "meio") + chips("Qualidade, de 1 (ruim) a 5 (ótima)", "q", [1, 2, 3, 4, 5].map((n) => [n, n]), x.q || 3) + texto("Como você acordou (opcional)", "nota", x.nota), (d) => { if (!d.dormiu || !d.acordou || d.dormiu === d.acordou) return "Confira os dois horários."; item("sono", ds, { dormiu: d.dormiu, acordou: d.acordou, q: +d.q, nota: d.nota.trim() }); }, { extra: s[ds] ? exc("sono", ds) : "" });
+  abrir(ds === hoje() ? "Esta noite" : `Noite até ${quando(ds)}`, campo("Dormi às", "dormiu", x.dormiu || p.dormiu || "23:00", "time", "", "meio") + campo("Acordei às", "acordou", x.acordou || p.acordou || "07:00", "time", "", "meio") + chips("Qualidade, de 1 (ruim) a 5 (ótima)", "q", [1, 2, 3, 4, 5].map((n) => [n, n]), x.q || 3) + texto("Como você acordou (opcional)", "nota", x.nota), (d) => { if (!d.dormiu || !d.acordou || d.dormiu === d.acordou) return "Confira os dois horários."; const igual = x.auto && d.dormiu === x.dormiu && d.acordou === x.acordou; item("sono", ds, { dormiu: d.dormiu, acordou: d.acordou, q: +d.q, nota: d.nota.trim(), ...(igual ? {} : { min: null, auto: null }) }); }, { extra: s[ds] ? exc("sono", ds) : "" });
+};
+const formRelogio = () => {
+  if (!S.plano) return;
+  let k = S.plano.chaveSono;
+  if (!k) { k = [...crypto.getRandomValues(new Uint8Array(24))].map((b) => b.toString(16).padStart(2, "0")).join(""); plano({ chaveSono: k }); }
+  const cp = (n, t, exp, v) => `<div class="copia"><b>${n}. ${t}</b><small>${exp}</small><button type="button" class="btn fraco cheio" data-a="copiar" data-v="${esc(v)}">Copiar</button></div>`;
+  abrir("Ligar ao Apple Watch", (S.erroRelogio ? `<p class="faixa ruim">${S.erroRelogio === "permission-denied" ? "Falta liberar a entrada do relógio no banco de dados." : "Não consegui verificar a ligação. Confira a internet."}</p>` : "") + '<p class="muted">Você vai colar estes três textos no app Atalhos, seguindo o passo a passo.</p>'
+    + cp(1, "Linha do sono", "Troque FASE, INICIO e FIM pelos dados do Saúde.", "FASE|INICIO|FIM") + cp(2, "Envio", "Troque NOITE pelo texto combinado. Tem a sua chave: não mostre a ninguém.", `{"fields":{"chave":{"stringValue":"${k}"},"noite":{"stringValue":"NOITE"}}}`) + cp(3, "Endereço", "Coloque a data de hoje no fim, sem espaço.", B.ENDERECO));
 };
 const formEstudo = (id) => { const x = m("estudos")[id] || {}; abrir(id ? "Editar estudo" : "Novo estudo", campo("Curso, livro ou idioma", "nome", x.nome) + campo("Total", "total", x.total, "text", NUM, "meio") + sel("Medido em", "un", ["aulas", "páginas", "capítulos", "horas", "lições"].map((u) => [u, u]), x.un, "meio") + campo("Já fiz", "feito", x.feito || 0, "text", NUM), (d) => { const t = parseInt(d.total), f = parseInt(d.feito) || 0; if (!d.nome.trim()) return "Dê um nome."; if (!(t > 0)) return "Informe o total."; item("estudos", id || R.novoId(), { nome: d.nome.trim(), total: t, un: d.un, feito: Math.min(Math.max(f, 0), t) }); }, { foco: id ? "" : "nome", extra: exc("estudos", id) }); };
 
@@ -386,6 +409,8 @@ const Q = {
   notaTarefa: (d) => { const [a, ...r] = m("notas")[d.id].t.split("\n"); formTarefa("", { titulo: a, nota: r.join("\n").trim() }, "", d.id); },
   notaCompra: (d) => { const n = m("notas")[d.id], ids = n.t.split("\n").filter((x) => x.trim()).map((x, i) => [R.novoId() + i, { t: x.replace(/^\s*[-•*]\s*/, "").trim(), ok: false }]); plano({ compras: Object.fromEntries(ids), notas: { [d.id]: null } }); avisar("Foi para as compras.", "Desfazer", () => plano({ compras: Object.fromEntries(ids.map(([k]) => [k, null])), notas: { [d.id]: n } })); },
   treino: (d) => formTreino(d.id || ""), treinei: (d) => item("treinos", d.id, { feitos: { [d.ds]: !m("treinos")[d.id].feitos?.[d.ds] } }),
+  relogio: formRelogio,
+  copiar: (d, el) => navigator.clipboard.writeText(d.v).then(() => { el.textContent = "Copiado"; }, () => { el.textContent = "Não copiou. Tente de novo."; }),
   sono: (d) => formSono(d.ds), estudo: (d) => formEstudo(d.id || ""),
   avancar: (d) => { const x = m("estudos")[d.id]; abrir(x.nome, campo(`Quanto você fez agora, em ${esc(x.un)}`, "n", 1, "text", NUM), (f) => { const n = parseInt(f.n); if (!(n > 0)) return "Digite um número."; item("estudos", d.id, { feito: Math.min(x.total, x.feito + n) }); }, { foco: "n" }); },
   google: sincG,
@@ -395,7 +420,7 @@ const Q = {
     parar?.(); parar = null; Object.keys(localStorage).filter((k) => k.startsWith("plano_")).forEach((k) => localStorage.removeItem(k));
     await B.sair(); location.reload();
   },
-  copia: () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(S.plano || {}, null, 1)], { type: "application/json" })); a.download = `meu-plano-${hoje()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); },
+  copia: () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify({ ...S.plano, chaveSono: undefined }, null, 1)], { type: "application/json" })); a.download = `meu-plano-${hoje()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); },
 };
 document.addEventListener("click", (e) => { const b = e.target.closest("[data-a]"); if (b && !b.disabled) Q[b.dataset.a](b.dataset, b); });
 app.addEventListener("input", (e) => { if (e.target.id === "busca") { S.busca = e.target.value; desenhar(); } });
@@ -419,8 +444,10 @@ try {
       if (r.erro) { S[E] = r.erro; S[nome] = null; }
       else if (!r.existe && r.local && !r.pendente) return; // sem resposta da nuvem ainda
       else { S[E] = ""; S[nome] = r.dados; S.pend[nome] = r.pendente; }
+      if (nome === "plano") receberNoites();
       desenhar();
     });
+    if (u) { const p = parar, q = B.ouvirRelogio((l) => { S.erroRelogio = ""; S.entrada = l; receberNoites(); }, (e) => { S.erroRelogio = e; }); parar = () => { p(); q(); }; }
     desenhar();
   });
 } catch (e) {

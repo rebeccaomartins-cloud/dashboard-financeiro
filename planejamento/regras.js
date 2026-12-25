@@ -55,8 +55,24 @@ export const constancia = (h, hj = hoje()) => {
 
 // ── Sono ──
 export const horasSono = (s) => {
+  if (s.min) return s.min / 60; // veio do relógio: já sem os minutos acordada
   const m = (h) => +h.slice(0, 2) * 60 + +h.slice(3);
   return ((m(s.acordou) - m(s.dormiu) + 1440) % 1440) / 60;
+};
+// O atalho do iPhone manda "fase|início|fim;fase|início|fim". Devolve a noite que terminou no dia ds
+export const lerNoite = (txt, ds) => {
+  const t = (d, h) => Date.parse(`${d}T${h}:00Z`) / 6e4, hm = (x) => new Date(x * 6e4).toISOString().slice(11, 16);
+  const l = [...String(txt).matchAll(/([^|;]*)\|\s*(\d{4}-\d\d-\d\d) (\d\d:\d\d)\s*\|\s*(\d{4}-\d\d-\d\d) (\d\d:\d\d)/g)]
+    .filter((x) => x[1].trim() && !/acord|awake|cama|bed/.test(semAcento(x[1])))
+    .map((x) => [t(x[2], x[3]), t(x[4], x[5])]).filter(([a, b]) => b > a).sort((a, b) => a[0] - b[0]);
+  const blocos = [];
+  for (const [a, b] of l) {
+    const u = blocos[blocos.length - 1];
+    if (u && a - u.b <= 120) { u.min += Math.max(0, b - Math.max(a, u.b)); u.b = Math.max(u.b, b); } // relógio e iPhone podem repetir o mesmo trecho
+    else blocos.push({ a, b, min: b - a });
+  }
+  const n = blocos.filter((x) => x.min >= 120 && new Date(x.b * 6e4).toISOString().slice(0, 10) === ds).sort((x, y) => y.min - x.min)[0];
+  return n ? { dormiu: hm(n.a), acordou: hm(n.b), min: n.min, auto: true } : null;
 };
 
 // ── Dinheiro: mesmas contas da tela Mensal do dashboard ──

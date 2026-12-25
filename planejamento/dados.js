@@ -33,6 +33,10 @@ export const ouvir = (cb) => {
   const p = [um(DADOS, "fin"), um(PLANO, "plano")];
   return () => p.forEach((f) => f());
 };
+// Caixa de entrada do Apple Watch: o atalho do iPhone grava aqui, o app lê e apaga
+export const ouvirRelogio = (cb, erro) => F.onSnapshot(F.collection(db, "entrada"), (s) => cb(s.docs.map((d) => ({ id: d.id, noite: d.data().noite }))), (e) => erro(e.code));
+export const apagarEntrada = (id) => F.deleteDoc(F.doc(db, "entrada", id));
+export const ENDERECO = `https://firestore.googleapis.com/v1/projects/${app.options.projectId}/databases/(default)/documents/entrada/sono-`;
 // null apaga o campo
 const preparar = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) =>
   [k, v === null ? F.deleteField() : v && typeof v === "object" && !Array.isArray(v) ? preparar(v) : v]));
