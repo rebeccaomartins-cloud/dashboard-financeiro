@@ -1,5 +1,6 @@
 import * as R from "./regras.js";
 import * as G from "./agenda.js";
+import * as IA from "./ia.js";
 const { D, hoje, mais, MESES, DIAS } = R;
 const DEMO = ["localhost", "127.0.0.1"].includes(location.hostname) && new URLSearchParams(location.search).has("demo");
 const $ = (s, e = document) => e.querySelector(s);
@@ -14,6 +15,7 @@ const guarda = { ler: (k, p) => { try { return JSON.parse(localStorage.getItem("
 const P = {
   hoje: "M3 11.5 12 4l9 7.5M5.5 10v10h13V10", agenda: "M4 5h16v15H4zM4 10h16M9 3v4M15 3v4", habitos: "M20 11a8.5 8.5 0 1 1-5-6.6M8 11.5l3.5 3.5L21 5", dinheiro: "M3 7h17v12H3zM3 7l12-3v3M15 11.5h5v3h-5z", areas: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z",
   metas: "M6 21V4M6 5h12l-3 4 3 4H6", trabalho: "M3 8h18v12H3zM9 8V4h6v4M3 13h18", casa: "M3 11.5 12 4l9 7.5M5.5 10v10h13V10M10 20v-6h4v6", compras: "M3 4h3l2 11h10l2-8H7M9 19.5h.01M17 19.5h.01", notas: "M5 3h10l4 4v14H5zM9 10h6M9 14h6", treinos: "M4 9v6M7 6v12M17 6v12M20 9v6M7 12h10", sono: "M20 14A8 8 0 1 1 10 4a7 7 0 0 0 10 10z", estudos: "M3 5h6l3 2 3-2h6v14h-6l-3 2-3-2H3zM12 7v14",
+  ia: "M12 3l2.2 6.3L20.5 12l-6.3 2.7L12 21l-2.2-6.3L3.5 12l6.3-2.7z",
   esq: "M15 5l-7 7 7 7", dir: "M9 5l7 7-7 7", x: "M6 6l12 12M18 6L6 18", ok: "M5 12.5l4.5 4.5L19 7.5", mais: "M12 5v14M5 12h14", tarefa: "M4 4h16v16H4zM8 12l3 3 5-6",
 };
 const ic = (n, t = 22) => `<svg width="${t}" height="${t}" viewBox="0 0 24 24" aria-hidden="true"><path d="${P[n]}"/></svg>`;
@@ -271,6 +273,7 @@ const abrir = (titulo, corpo, ok, { extra = "", foco, botao = "Salvar" } = {}) =
     e.preventDefault();
     if (!ok) return;
     const fd = new FormData(e.target), r = ok(Object.fromEntries(fd), fd);
+    if (r === false) return; // o formulário continua aberto e cuida do resto
     if (typeof r === "string") { const p = $(".erro", folha); p.textContent = r; p.scrollIntoView({ block: "nearest" }); } else fechar();
   };
   if (!folha.open) folha.showModal();
@@ -349,6 +352,65 @@ const formMeta = (id) => {
     if (!id) ir({ tab: "areas", tela: "metas", id: n });
   }, { foco: id ? "" : "titulo", extra: exc("metas", id) });
 };
+// ── IA: organiza um texto e mostra antes de gravar ──
+const formChave = () => abrir("Ligar a IA", '<p class="muted">Cole a chave que você criou no site da Anthropic. Ela fica só neste aparelho.</p>' + campo("Chave da Anthropic", "k", "", "password", 'placeholder="sk-ant-…" autocapitalize="off" spellcheck="false"') + '<p><small>Para funcionar, o texto que você escrever, os nomes das suas categorias e contas e a descrição de lançamentos recentes, sem valores, vão para a Anthropic.</small></p>',
+  (d) => { const k = d.k.trim(); if (!/^sk-ant-\S{20,}$/.test(k)) return "Essa chave parece incompleta. Ela começa com sk-ant-."; guarda.por("ia", k); formIA(); return false; },
+  { foco: "k", extra: guarda.ler("ia", "") ? '<button type="button" class="btn ruim" data-a="semChave">Remover</button>' : "" });
+const formIA = () => {
+  const k = guarda.ler("ia", ""); if (!k && !DEMO) return formChave();
+  abrir("Organizar com IA", texto("Escreva ou dite tudo de uma vez", "t", S.iaTexto, 'rows="7" placeholder="Dentista terça às 15h, comprar café e detergente, gastei 40 no mercado"') + '<p><small>Nada é gravado antes de você confirmar.</small></p>', (d) => {
+    const t = d.t.trim(); if (!t) return "Escreva ou dite alguma coisa."; if (t.length > 6000) return "Texto muito longo. Divida em partes menores."; if (!navigator.onLine) return "Sem internet.";
+    S.iaTexto = t;
+    const f = $("form", folha), b = $(".btns .btn:last-child", f), er = $(".erro", f), corte = new AbortController();
+    if (b.disabled) return false;
+    b.disabled = true; b.textContent = "Organizando…"; er.textContent = "";
+    folha.addEventListener("close", () => corte.abort(), { once: true, signal: corte.signal });
+    const c = IA.preparar(S.fin, COMODOS, hoje());
+    (DEMO && window.testeIA ? window.testeIA(t, c, IA) : IA.organizar(k, t, c, { signal: corte.signal })).then((l) => {
+      if (!l || !f.isConnected || !folha.open) return;
+      if (!l.length) throw new Error("Não achei nada para organizar nesse texto.");
+      formConferir(l, c);
+    }).catch((e) => { console.error(e.name, e.status || ""); if (!f.isConnected) return; b.disabled = false; b.textContent = "Organizar"; er.textContent = e.message; if (e.chave) er.insertAdjacentHTML("beforeend", " " + link("Trocar chave", "chaveIA")); });
+    return false;
+  }, { foco: "t", botao: "Organizar", extra: '<button type="button" class="btn fraco" data-a="chaveIA">Chave</button>' });
+};
+const formConferir = (l, c) => {
+  const NOME = { tarefa: "Tarefa", compra: "Compra", nota: "Nota", gasto: "Gasto", entrada: "Entrada" }, ult = guarda.ler("origem", ""), a = +hoje().slice(0, 4) * 12 + +hoje().slice(5, 7) - 1;
+  const din = (x) => x.tipo === "gasto" || x.tipo === "entrada";
+  const bloco = (x, i) => {
+    const os = c.origens.filter((o) => x.tipo !== "entrada" || o.v[0] === "b"), o = x.origem || (os.some((y) => y.v === ult) ? ult : os[0]?.v);
+    const rep = { dia: "Repete todo dia", semana: `Repete: ${(x.dias || []).map((d) => DIAS[d]).join(", ")}`, mes: "Repete todo mês" }[x.repete], info = [AREAS[x.area], x.comodo, x.fim && `até ${x.fim}`, rep, x.aviso && (x.aviso === "0" ? "aviso na hora" : x.aviso === "1440" ? "aviso 1 dia antes" : `aviso ${x.aviso} min antes`), x.imp && "importante"].filter(Boolean).join(", ");
+    return `<fieldset class="ia"><label class="iaq"><input type="checkbox" name="q${i}" checked/><b>${NOME[x.tipo]}</b></label><input name="t${i}" value="${esc(x.texto)}" aria-label="${NOME[x.tipo]}" autocomplete="off"/>${x.tipo === "tarefa" ? `<div class="par">${campo("Data", "d" + i, x.data, "date")}${campo("Horário", "h" + i, x.hora, "time")}</div><small>${esc(info)}</small>` : ""}${din(x) ? `<div class="par">${campo("Valor", "v" + i, num(x.valor), "text", 'inputmode="decimal" placeholder="0,00"')}${campo("Data", "d" + i, x.data, "date")}</div>${sel("Categoria", "c" + i, [["", "Escolher"], ...c.cats.filter((y) => y.tipo === (x.tipo === "gasto" ? "despesa" : "receita")).map((y) => [y.v, y.nome])], x.categoria)}${sel("Conta ou cartão", "o" + i, os.map((y) => [y.v, y.nome]), o)}` : ""}</fieldset>`;
+  };
+  const cart = c.origens.some((o) => o.v[0] === "c") && l.some((x) => x.tipo === "gasto");
+  abrir("Confira antes de gravar", l.map(bloco).join("") + (cart ? sel("Se for cartão, fatura de", "fat", [-1, 0, 1, 2].map((n) => [a + n, `${MESES[(a + n) % 12]} ${Math.floor((a + n) / 12)}`]), a + guarda.ler("fat", 0)) : ""), (d) => {
+    const mud = {}, volta = {}, lanc = [], por = (k, v) => { const id = R.novoId() + Object.keys(mud[k] || {}).length; (mud[k] ||= {})[id] = v; (volta[k] ||= {})[id] = null; };
+    let aviso = false;
+    for (const [i, x] of l.entries()) {
+      if (!d["q" + i]) continue;
+      const t = d["t" + i].trim(); if (!t) return `Escreva o nome de cada item marcado (${NOME[x.tipo]}).`;
+      if (x.tipo === "compra") por("compras", { t, ok: false });
+      else if (x.tipo === "nota") por("notas", { t, em: hoje() });
+      else if (x.tipo === "tarefa") {
+        const hora = d["h" + i], data = d["d" + i] || (hora || x.repete !== "nao" ? hoje() : ""), av = hora ? x.aviso : "";
+        por("tarefas", { titulo: t, area: x.area, comodo: x.comodo, data, hora, fim: hora && x.fim > hora ? x.fim : "", repete: x.repete, dias: x.dias, ate: "", aviso: av, metaId: "", imp: x.imp, nota: "", feita: false });
+        aviso ||= !!av;
+      } else {
+        const v = R.lerValor(d["v" + i]), o = d["o" + i], [cid, sid] = d["c" + i].split("|"), fat = +d.fat;
+        if (!v) return `Digite o valor de "${t}".`; if (!d["d" + i]) return `Escolha a data de "${t}".`; if (!o) return "Cadastre uma conta ou cartão no Meu Financeiro primeiro.";
+        const base = { id: Date.now() + Math.random(), data: d["d" + i], descricao: t, valor: x.tipo === "gasto" ? -v : v, categoriaId: cid || "", subcategoriaId: sid || "", origem: "app" };
+        lanc.push(o[0] === "c" ? ["fatura", { ...base, cartaoId: o.slice(2), mes_fatura: fat % 12, ano_fatura: Math.floor(fat / 12) }] : ["extrato", { ...base, bancoId: o.slice(2), transferenciaParaId: "" }]);
+      }
+    }
+    const n = Object.values(mud).reduce((q, x) => q + Object.keys(x).length, 0) + lanc.length;
+    if (!n) return "Marque pelo menos um item.";
+    if (Object.keys(mud).length) plano(mud);
+    lanc.forEach(([k, x]) => gravar(B.lancar(k, x)));
+    S.iaTexto = "";
+    if (aviso) enviarG();
+    else avisar(n === 1 ? "1 item gravado." : `${n} itens gravados.`, "Desfazer", () => { if (Object.keys(volta).length) plano(volta); lanc.forEach(([k, x]) => gravar(B.tirar(k, x))); });
+  }, { botao: "Gravar", extra: '<button type="button" class="btn fraco" data-a="ia">Voltar</button>' });
+};
 const formNota = (id) => abrir(id ? "Editar nota" : "Anotar", texto("Sua nota", "t", m("notas")[id]?.t, 'rows="6"'), (d) => { if (!d.t.trim()) return "Escreva algo."; item("notas", id || R.novoId(), { t: d.t.trim(), ...(id ? {} : { em: hoje() }) }); }, { foco: "t", extra: exc("notas", id) });
 const formTreino = (id) => { const x = m("treinos")[id] || {}; abrir(id ? "Editar treino" : "Novo treino", campo("Nome", "nome", x.nome, "text", 'placeholder="Treino A, caminhada…"') + chips("Dias da semana", "dias", DIASOP, x.dias || [], 1) + texto("Exercícios, um por linha", "ex", x.ex, 'rows="6" placeholder="Agachamento 3x12, 20 kg"'), (d, fd) => { if (!d.nome.trim()) return "Dê um nome ao treino."; item("treinos", id || R.novoId(), { nome: d.nome.trim(), dias: fd.getAll("dias").map(Number), ex: d.ex.trim() }); }, { foco: id ? "" : "nome", extra: exc("treinos", id) }); };
 const formSono = (ds) => {
@@ -391,7 +453,8 @@ const Q = {
   anda: (d) => { if (S.visao === "semana") S.dia = R.segunda(mais(S.dia, 7 * d.n)); else { const x = D(S.dia.slice(0, 8) + "01"); x.setMonth(x.getMonth() + +d.n); S.dia = R.iso(x); } desenhar(); },
   mes: (d) => { S.ciclo = R.outroCiclo(S.ciclo, +d.n); desenhar(); },
   casaVer: (d) => { S.casa = d.v; desenhar(); },
-  menu: () => { const a = S.tab === "areas" && AREAS[S.tela] ? S.tela : ""; abrir("Adicionar", `<div class="opc">${[["tarefa", "Tarefa", "nova", `data-area="${a}" data-ds="${S.tab === "agenda" ? S.dia : hoje()}"`], ["dinheiro", "Gasto", "gasto", ""], ["notas", "Nota", "nota", ""], ["compras", "Compra", "irCompras", ""]].map(([i, t, f, d]) => `<button type="button" data-a="${f}" ${d}>${ic(i, 26)}${t}</button>`).join("")}</div>`); },
+  ia: formIA, chaveIA: formChave, semChave: () => { localStorage.removeItem("plano_ia"); fechar(); avisar("Chave removida deste aparelho."); },
+  menu: () => { const a = S.tab === "areas" && AREAS[S.tela] ? S.tela : ""; abrir("Adicionar", `<div class="opc">${[["tarefa", "Tarefa", "nova", `data-area="${a}" data-ds="${S.tab === "agenda" ? S.dia : hoje()}"`], ["dinheiro", "Gasto", "gasto", ""], ["notas", "Nota", "nota", ""], ["compras", "Compra", "irCompras", ""], ["ia", "Organizar com IA", "ia", "class=\"largo\""]].map(([i, t, f, d]) => `<button type="button" data-a="${f}" ${d}>${ic(i, 26)}${t}</button>`).join("")}</div>`); },
   irCompras: () => { fechar(); ir({ tab: "areas", tela: "casa", casa: "compras", id: "" }); $("#add-compra")?.focus(); },
   nova: (d) => formTarefa("", { data: d.ds || (d.rep ? hoje() : ""), area: d.area, repete: d.rep, titulo: d.t }),
   tarefa: (d) => formTarefa(d.id, m("tarefas")[d.id], d.ds),
