@@ -126,6 +126,7 @@ T.hoje = () => {
       + `<div class="acoes">${link(d.prev ? "Ver detalhes" : "Planejar o mês", "fin", d.prev ? 'data-v="inicio"' : 'data-v="mensal" data-x="planejar"')}${r.semCat ? link(`${r.semCat} sem categoria`, "fin", 'data-v="extrato" data-x="semcat"') : ""}</div>`);
   }
   return topo(D(h).toLocaleDateString("pt-BR", { weekday: "long" }).replace(/^./, (x) => x.toUpperCase()), D(h).toLocaleDateString("pt-BR", { day: "numeric", month: "long" }) + (tot ? `, ${fz} de ${tot} feitas` : "")) + semRegra()
+    + (R.dow(h) < 2 ? `<button class="faixa" data-a="semAnda" data-ds="${R.dow(h) ? mais(h, -7) : R.segunda(h)}"><b>${R.dow(h) ? "Como foi a semana passada" : "Como foi sua semana"}</b><span>Ver resumo</span></button>` : "")
     + (atr.length ? card(`Ficou para trás (${atr.length})`, atr.map((x) => linha(x, { data: 1 })).join(""), atr.some((x) => !R.repete(x.t)) ? link("Passar para hoje", "passar") : "") : "")
     + card("Hoje", dia.map((x) => x.html).join("") + antigas.join("") || vazio("Nada marcado para hoje."), link("Adicionar", "nova", `data-ds="${h}"`))
     + (hs.length ? card("Hábitos", `<div class="habs">${hs.map((x) => `<button class="hab" style="--c:${cor(x.cor)}" data-a="habito" data-id="${x.id}" data-ds="${h}" aria-pressed="${!!x.marcas?.[h]}"><i>${ic("ok", 14)}</i>${esc(x.nome)}</button>`).join("")}</div>`, link("Ver todos", "tab", 'data-v="habitos"')) : lista("habitos").length ? "" : card("Hábitos", vazio("Escolha o que você quer manter todo dia.") + link("Criar hábito", "novoHabito")))
@@ -183,6 +184,22 @@ const abrirFin = () => (abrirFin.p ||= (async () => {
   S.finPronto = true; desenhar();
 })().catch((e) => { console.error(e); abrirFin.p = null; S.erroTelas = true; desenhar(); }));
 T.dinheiro = () => S.finPronto ? "" : topo("Financeiro") + (S.erroTelas ? '<p class="faixa ruim" role="alert">Não consegui abrir as telas do financeiro. Confira a internet.</p><button class="btn" data-a="tab" data-v="dinheiro">Tentar de novo</button>' : '<p class="muted">Abrindo suas contas…</p>');
+T.semana = () => {
+  const h = hoje(), at = R.segunda(h), ini = S.sem && S.sem <= at ? S.sem : at, n = ini === at ? R.dif(ini, h) + 1 : 7;
+  const x = R.semana(S.plano || {}, S.fin, ini, n), y = R.semana(S.plano || {}, S.fin, mais(ini, -7), n), tot = x.feitas + x.abertas.length;
+  const bl = (nome, v, sub, ant) => `<div><small>${nome}</small><b class="num">${v}</b>${sub ? `<small>${sub}</small>` : ""}<small>Antes: ${ant}</small></div>`;
+  const prox = mais(ini, 7), verProx = prox >= at, evento = (d) => (S.ge?.eventos || []).filter((e) => e.ds === d).map((e) => ({ h: e.hora || "00", html: linhaG(e) }));
+  const doProx = verProx ? Array.from({ length: 7 }, (_, i) => mais(prox, i)).map((d) => ({ d, l: [...R.doDia(m("tarefas"), d).filter((z) => z.t.repete !== "dia").map((z) => ({ h: z.t.hora || "99", html: linha(z) })), ...evento(d)].sort((p, q) => p.h.localeCompare(q.h)) })).filter((z) => z.l.length) : [];
+  const g = x.gastos, mx = g ? Math.max(1, ...g.lista.map((z) => z.v)) : 1;
+  return topo("Resumo da semana", "", 1) + semRegra()
+    + `<div class="passo"><button class="ic" data-a="semAnda" data-ds="${mais(ini, -7)}" aria-label="Semana anterior">${ic("esq")}</button><span style="text-align:center"><b>${dataBr(ini)} a ${dataBr(mais(ini, 6))}</b><br><small>${ini === at ? "Esta semana" : ini === mais(at, -7) ? "Semana passada" : ini.slice(0, 4)}</small></span><button class="ic" data-a="semAnda" data-ds="${prox}" aria-label="Próxima semana" ${prox > at ? 'disabled style="opacity:.3"' : ""}>${ic("dir")}</button></div>`
+    + card("Em números", `<div class="nums">${bl("Tarefas feitas", x.feitas, tot ? `de ${tot}` : "", y.feitas)}${bl("Hábitos", x.pct === null ? "–" : x.pct + "%", x.pct === null ? "sem marcação" : "cumpridos", y.pct === null ? "–" : y.pct + "%")}${bl("Treinos", x.treinos.length, "", y.treinos.length)}${bl("Sono por noite", x.sono === null ? "–" : horas(x.sono), x.sono === null ? "sem registro" : `${x.noites} ${x.noites > 1 ? "noites" : "noite"}${x.nota ? `, nota ${x.nota.toFixed(1).replace(".", ",")}` : ""}`, y.sono === null ? "–" : horas(y.sono))}${g ? bl("Gastos", fmt(g.total), "", fmt(y.gastos.total)) : ""}</div><small>${n < 7 ? `"Antes" é a semana anterior até o mesmo dia (${DIAS[R.dow(h)]}).` : '"Antes" é a semana anterior.'}</small>`)
+    + (x.abertas.length ? card(`${ini === at ? "Ainda em aberto" : "Não ficou pronto"} (${x.abertas.length})`, x.abertas.map((z) => linha(z, { data: 1 })).join(""), todas().some((z) => !R.repete(z.t) && R.atraso(z.t)) ? link("Passar para hoje", "passar") : "") : tot ? card("Tarefas", vazio("Tudo feito nesta semana.")) : "")
+    + (x.habitos.length ? card("Hábitos", x.habitos.map((z) => `<div class="cat"><b>${esc(z.nome)}</b><span class="num">${z.fez} de ${z.tem}</span><div class="barra"><i style="width:${z.fez / z.tem * 100}%;--c:${cor(z.cor)}"></i></div></div>`).join(""), link("Ver hábitos", "tab", 'data-v="habitos"')) : "")
+    + (x.treinos.length ? card("Treinos", x.treinos.map((z) => `<p>${esc(z.nome)} <span class="muted">${esc(D(z.d).toLocaleDateString("pt-BR", { weekday: "long" }))}</span></p>`).join("")) : "")
+    + (g ? card("Gastos", (g.lista.length ? g.lista.map((z) => `<div class="cat"><b>${esc(z.nome)}</b><span class="num">${fmt(z.v)}</span>${z.v > 0 ? barra(z.v / mx * 100, "desp") : ""}</div>`).join("") : vazio("Nenhum gasto lançado nesta semana.")) + "<small>Conta e compras no cartão, pela data da compra. Parcelada entra só com a primeira parcela. Pagamento de fatura, transferência e investimento ficam de fora.</small>", link("Ver extrato", "fin", 'data-v="extrato"')) : "")
+    + (verProx ? card(prox > at ? "Semana que vem" : "Esta semana", doProx.map((z) => `<h3 class="dsem">${esc(D(z.d).toLocaleDateString("pt-BR", { weekday: "long", day: "numeric" }))}</h3>${z.l.map((q) => q.html).join("")}`).join("") || vazio("Nada marcado ainda."), link("Adicionar", "nova", `data-ds="${prox > h ? prox : h}"`)) : "");
+};
 T.areas = () => {
   if (S.tela) return T[S.tela]();
   const n = (x, s, p) => (x ? `${x} ${x > 1 ? p : s}` : ""), h = hoje(), s7 = R.segunda(h);
@@ -196,7 +213,7 @@ T.areas = () => {
     ["medidas", "Medidas", ((d) => (d ? `${medV("peso", m("medidas")[d].peso)} em ${dataBr(d)}` : "Peso e bioimpedância"))(Object.keys(m("medidas")).filter((d) => m("medidas")[d].peso != null).sort().pop()), "accent"],
     ["estudos", "Estudos", n(lista("estudos").filter((x) => x.feito < x.total).length, "em andamento", "em andamento") || "Cursos e leituras", "estudos"],
   ];
-  return topo("Áreas") + semRegra() + `<div class="areas">${l.map(([v, t, s, c]) => `<button data-a="tela" data-v="${v}" style="--c:var(--${c})">${ic(v, 26)}<b>${t}</b><small>${esc(s)}</small></button>`).join("")}</div><section class="card"><p class="muted">Você entrou como ${esc(S.user?.email)}</p><div class="acoes">${link("Baixar cópia do planejamento", "copia")}${link("Sair", "sair")}</div></section>`;
+  return topo("Áreas") + semRegra() + `<button class="faixa" data-a="semAnda" data-ds="${s7}"><b>Resumo da semana</b><span>Ver como foi</span></button>` + `<div class="areas">${l.map(([v, t, s, c]) => `<button data-a="tela" data-v="${v}" style="--c:var(--${c})">${ic(v, 26)}<b>${t}</b><small>${esc(s)}</small></button>`).join("")}</div><section class="card"><p class="muted">Você entrou como ${esc(S.user?.email)}</p><div class="acoes">${link("Baixar cópia do planejamento", "copia")}${link("Sair", "sair")}</div></section>`;
 };
 T.metas = () => {
   if (S.id && m("metas")[S.id]) return T.meta();
@@ -493,6 +510,7 @@ const Q = {
   tab: (d) => ir({ tab: d.v, tela: "", id: "", ...(d.v === "agenda" ? { dia: hoje() } : {}), erroTelas: false }),
   fin: (d) => { if (S.finPronto) window._finIr(d.v, d.x); else window._finTela = { v: d.v, x: d.x }; Q.tab({ v: "dinheiro" }); },
   tela: (d) => ir({ tab: "areas", tela: d.v, id: "" }),
+  semAnda: (d) => ir({ tab: "areas", tela: "semana", id: "", sem: d.ds }),
   voltar: () => ir(S.id ? { id: "" } : { tela: "" }),
   fechar,
   visao: (d) => { S.visao = d.v; desenhar(); }, dia: (d) => { S.dia = d.ds; desenhar(); },

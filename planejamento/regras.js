@@ -133,3 +133,42 @@ export const livre = (r, sal) => {
   const sair = falta((c) => c.tipo !== "receita"), entrar = falta((c) => c.tipo === "receita"), soma = (l) => l.reduce((s, c) => s + c.v, 0);
   return { sal, sair, entrar, livre: Math.round((sal + soma(entrar) - soma(sair)) * 100) / 100 };
 };
+
+// ── Resumo da semana: n dias a partir da segunda-feira ini ──
+// Gasto = o que saiu das contas mais o que foi comprado no cartão. O pagamento da fatura fica de fora para não contar
+// duas vezes; compra parcelada entra só com a primeira parcela; transferência e investimento não são gasto.
+export const gastosDias = (fin, ini, fim) => {
+  const cats = fin.categorias || [], ini1 = (p) => (x) => semAcento(x.nome).trim().startsWith(p) && x.tipo === "despesa";
+  const inv = (cats.find((x) => x.id === fin.invest?.catId) || cats.find(ini1("invest")))?.id, cc = cats.find(ini1("cartao"))?.id, por = {};
+  const soma = (e) => {
+    if (e.data < ini || e.data > fim || e.categoriaId === TRANSF || e.categoriaId === inv || (cc && e.categoriaId === cc)) return;
+    const c = cats.find((x) => x.id === e.categoriaId);
+    if (c ? c.tipo !== "despesa" : e.valor >= 0) return;
+    const k = c ? c.nome : "Sem categoria"; por[k] = (por[k] || 0) - e.valor;
+  };
+  (fin.extrato || []).forEach(soma);
+  (fin.fatura || []).filter((e) => !e.grupoParcela || e.parcela === 1).forEach(soma);
+  const lista = Object.entries(por).map(([nome, v]) => ({ nome, v: Math.round(v * 100) / 100 })).filter((x) => x.v).sort((a, b) => b.v - a.v);
+  return { lista, total: Math.round(lista.reduce((s, x) => s + x.v, 0) * 100) / 100 };
+};
+export const semana = (pl, fin, ini, n = 7, h = hoje()) => {
+  const dias = Array.from({ length: n }, (_, i) => mais(ini, i)), fim = dias[n - 1], dentro = (d) => !!d && d >= ini && d <= fim;
+  const L = (k) => Object.entries(pl[k] || {}).map(([id, v]) => ({ id, ...v }));
+  let feitas = 0; const abertas = [];
+  for (const [id, t] of Object.entries(pl.tarefas || {})) {
+    if (repete(t)) dias.forEach((ds) => { if (ocorre(t, ds)) { if (feita(t, ds)) feitas++; else abertas.push({ id, t, ds }); } });
+    else if (t.feita) { if (dentro(t.feitaEm || t.data)) feitas++; }
+    else if (dentro(t.data)) abertas.push({ id, t, ds: t.data });
+  }
+  abertas.sort((a, b) => a.ds.localeCompare(b.ds) || ordem(a, b));
+  // O dia de hoje só entra na conta do hábito depois de marcado
+  const habitos = L("habitos").map((x) => { const v = dias.filter((d) => valeNoDia(x, d) && (d < h || x.marcas?.[d])); return { id: x.id, nome: x.nome, cor: x.cor, tem: v.length, fez: v.filter((d) => x.marcas?.[d]).length }; }).filter((x) => x.tem);
+  const tem = habitos.reduce((s, x) => s + x.tem, 0), fez = habitos.reduce((s, x) => s + x.fez, 0);
+  const treinos = L("treinos").flatMap((t) => dias.filter((d) => t.feitos?.[d]).map((d) => ({ d, nome: t.nome }))).sort((a, b) => a.d.localeCompare(b.d));
+  const noites = dias.filter((d) => pl.sono?.[d]).map((d) => pl.sono[d]), notas = noites.filter((x) => x.q);
+  return {
+    dias, fim, feitas, abertas, habitos, pct: tem ? Math.round(fez / tem * 100) : null, treinos, noites: noites.length,
+    sono: noites.length ? noites.reduce((s, x) => s + horasSono(x), 0) / noites.length : null, nota: notas.length ? notas.reduce((s, x) => s + x.q, 0) / notas.length : null,
+    gastos: fin ? gastosDias(fin, ini, fim) : null,
+  };
+};
