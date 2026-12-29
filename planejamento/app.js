@@ -15,6 +15,7 @@ const guarda = { ler: (k, p) => { try { return JSON.parse(localStorage.getItem("
 const P = {
   hoje: "M3 11.5 12 4l9 7.5M5.5 10v10h13V10", agenda: "M4 5h16v15H4zM4 10h16M9 3v4M15 3v4", habitos: "M20 11a8.5 8.5 0 1 1-5-6.6M8 11.5l3.5 3.5L21 5", dinheiro: "M3 7h17v12H3zM3 7l12-3v3M15 11.5h5v3h-5z", areas: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z",
   metas: "M6 21V4M6 5h12l-3 4 3 4H6", trabalho: "M3 8h18v12H3zM9 8V4h6v4M3 13h18", casa: "M3 11.5 12 4l9 7.5M5.5 10v10h13V10M10 20v-6h4v6", compras: "M3 4h3l2 11h10l2-8H7M9 19.5h.01M17 19.5h.01", notas: "M5 3h10l4 4v14H5zM9 10h6M9 14h6", treinos: "M4 9v6M7 6v12M17 6v12M20 9v6M7 12h10", sono: "M20 14A8 8 0 1 1 10 4a7 7 0 0 0 10 10z", estudos: "M3 5h6l3 2 3-2h6v14h-6l-3 2-3-2H3zM12 7v14",
+  medidas: "M4 4h16v16H4zM8 9a5.5 5.5 0 0 1 8 0l-2.5 2.5h-3zM12 11l1.5-2.5",
   ia: "M12 3l2.2 6.3L20.5 12l-6.3 2.7L12 21l-2.2-6.3L3.5 12l6.3-2.7z",
   esq: "M15 5l-7 7 7 7", dir: "M9 5l7 7-7 7", x: "M6 6l12 12M18 6L6 18", ok: "M5 12.5l4.5 4.5L19 7.5", mais: "M12 5v14M5 12h14", tarefa: "M4 4h16v16H4zM8 12l3 3 5-6",
 };
@@ -100,6 +101,11 @@ const limite = (r) => { const f = r.despesa.prev - r.despesa.real; return f < 0 
 
 // ── Telas ──
 const T = {};
+// Bioimpedância: [campo, nome, unidade, casas, mínimo e máximo aceitos]
+const MED = [["peso", "Peso", "kg", 1, 20, 300], ["gordura", "Gordura corporal", "%", 1, 2, 75], ["magra", "Massa magra", "kg", 1, 10, 200], ["musculo", "Massa muscular", "kg", 1, 5, 150], ["agua", "Água corporal", "%", 1, 20, 85], ["visceral", "Gordura visceral", "nível", 0, 0.5, 60], ["osso", "Massa óssea", "kg", 1, 0.5, 10], ["imc", "IMC", "", 1, 10, 80], ["tmb", "Metabolismo basal", "kcal", 0, 500, 5000], ["idade", "Idade metabólica", "anos", 0, 5, 120]];
+const medV = (k, v, un = 1) => { const [, , u, c] = MED.find((x) => x[0] === k); return v.toLocaleString("pt-BR", { minimumFractionDigits: c, maximumFractionDigits: Math.max(c, 2) }) + (un && u ? (u === "%" ? "%" : ` ${u}`) : ""); };
+const medDif = (k, x, y) => { if (x == null || y == null) return "–"; const d = Math.round((y - x) * 100) / 100; return d ? (d > 0 ? "+" : "−") + medV(k, Math.abs(d)).replace("%", Math.abs(d) === 1 ? " ponto" : " pontos") : "igual"; };
+const comAno = (ds) => dataBr(ds, { day: "numeric", month: "short", year: "numeric" });
 const qualTreino = () => {
   const h = hoje(), ts = lista("treinos");
   return Object.keys(m("treinoQual")).filter((d) => d <= h && d >= mais(h, -6)).sort().map((d) => { const l = ts.filter((t) => !t.feitos?.[d]); return l.length ? card(`Você treinou ${esc(quando(d))}. Qual foi?`, `<div class="btns">${l.map((t) => `<button class="btn fraco" data-a="foiEste" data-id="${t.id}" data-ds="${d}">${esc(t.nome)}</button>`).join("")}</div>`, link("Nenhum destes", "foiEste", `data-ds="${d}"`)) : ""; }).join("");
@@ -187,6 +193,7 @@ T.areas = () => {
     ["notas", "Notas", n(lista("notas").length, "nota", "notas") || "Tire da cabeça", "inv"],
     ["treinos", "Treinos", n(lista("treinos").reduce((a, t) => a + Object.entries(t.feitos || {}).filter(([d, v]) => v && d >= s7).length, 0), "nesta semana", "nesta semana") || "Treinos da semana", "desp"],
     ["sono", "Sono", m("sono")[h] ? `${horas(R.horasSono(m("sono")[h]))} hoje` : "Registre a noite", "estudos"],
+    ["medidas", "Medidas", ((d) => (d ? `${medV("peso", m("medidas")[d].peso)} em ${dataBr(d)}` : "Peso e bioimpedância"))(Object.keys(m("medidas")).filter((d) => m("medidas")[d].peso != null).sort().pop()), "accent"],
     ["estudos", "Estudos", n(lista("estudos").filter((x) => x.feito < x.total).length, "em andamento", "em andamento") || "Cursos e leituras", "estudos"],
   ];
   return topo("Áreas") + semRegra() + `<div class="areas">${l.map(([v, t, s, c]) => `<button data-a="tela" data-v="${v}" style="--c:var(--${c})">${ic(v, 26)}<b>${t}</b><small>${esc(s)}</small></button>`).join("")}</div><section class="card"><p class="muted">Você entrou como ${esc(S.user?.email)}</p><div class="acoes">${link("Baixar cópia do planejamento", "copia")}${link("Sair", "sair")}</div></section>`;
@@ -243,6 +250,24 @@ T.sono = () => {
     + `<button class="btn ${s[h] ? "fraco" : ""} cheio" data-a="sono" data-ds="${h}">${s[h] ? "Editar esta noite" : "Registrar esta noite"}</button>`
     + (v.length ? card("Noites", Object.keys(s).sort().reverse().slice(0, 14).map((x) => `<button class="cat" data-a="sono" data-ds="${x}"><b>${esc(quando(x))}</b><span class="num">${horas(R.horasSono(s[x]))}</span><small>${esc(s[x].dormiu)} às ${esc(s[x].acordou)}, ${s[x].q ? `qualidade ${esc(s[x].q)} de 5` : "sem nota"}${s[x].auto ? ", do relógio" : ""}${s[x].nota ? `. ${esc(s[x].nota)}` : ""}</small></button>`).join("")) : "")
     + card("Apple Watch", `<p class="muted">${S.plano?.relogio ? `Último envio: ${esc(quando(S.plano.relogio.dia))}, recebido às ${esc(S.plano.relogio.em)}. ${S.plano.relogio.leu ? "Noite lida." : "Chegou sem uma noite que desse para ler."}` : "Receba o sono do app Saúde sem digitar."}</p>`, link(S.plano?.chaveSono ? "Ver ligação" : "Ligar", "relogio"));
+};
+T.medidas = () => {
+  const md = m("medidas"), ds = Object.keys(md).sort(), novo = novoBt("Nova medição", "medida");
+  if (!ds.length) return topo("Medidas", "", 1) + card("", vazio("Lance os números da sua bioimpedância. A partir da segunda medição, você vê aqui o que mudou.")) + novo;
+  const tem = MED.filter(([k]) => ds.some((d) => md[d][k] != null)), k = (tem.find((x) => x[0] === S.medK) || tem[0])[0];
+  const pts = ds.filter((d) => md[d][k] != null).map((d) => ({ d, v: md[d][k] })), u = pts[pts.length - 1];
+  let graf = '<p class="muted" style="margin-top:8px">O gráfico aparece a partir da segunda medição.</p>';
+  if (pts.length > 1) {
+    const vs = pts.map((p) => p.v), a = Math.min(...vs), b = Math.max(...vs), f = (b - a || Math.abs(b) * 0.04 || 1) * 0.15, y0 = a - f, y1 = b + f, t = R.dif(pts[0].d, u.d);
+    const X = (p) => R.dif(pts[0].d, p.d) / t * 100, Y = (v) => (y1 - v) / (y1 - y0) * 100;
+    graf = `<div class="graf" role="group" aria-label="Evolução, ${pts.length} medições"><div class="gy">${(a === b ? [a] : [b, (a + b) / 2, a]).map((v) => `<span style="top:${Y(v)}%">${medV(k, Math.round(v * 10) / 10, 0)}</span>`).join("")}</div><div class="ga">${(a === b ? [a] : [b, (a + b) / 2, a]).map((v) => `<i style="top:${Y(v)}%"></i>`).join("")}<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><polyline points="${pts.map((p) => `${X(p)},${Y(p.v)}`).join(" ")}" vector-effect="non-scaling-stroke"/></svg>${pts.map((p) => `<button data-a="medPonto" data-ds="${p.d}" style="left:${X(p)}%;top:${Y(p.v)}%" aria-label="${medV(k, p.v)} em ${comAno(p.d)}"></button>`).join("")}</div><div class="gx"><span>${comAno(pts[0].d)}</span><span>${comAno(u.d)}</span></div></div>`;
+  }
+  const ate = md[S.medAte] ? S.medAte : ds[ds.length - 1], de = md[S.medDe] ? S.medDe : ds[Math.max(0, ds.indexOf(ate) - 1)];
+  const esc1 = (n, v, r) => `<label class="campo">${r}<select data-med="${n}">${ds.slice().reverse().map((d) => `<option value="${d}" ${d === v ? "selected" : ""}>${comAno(d).replaceAll(" de ", " ")}</option>`).join("")}</select></label>`;
+  return topo("Medidas", "", 1) + novo
+    + card("Evolução", `<div class="mets">${tem.map(([q, n]) => `<button data-a="medK" data-v="${q}" aria-pressed="${q === k}">${n}</button>`).join("")}</div><p id="medLe" aria-live="polite"><b class="num">${medV(k, u.v)}</b> <span class="muted">em ${comAno(u.d)}</span></p>${graf}${pts.length > 1 ? `<small>Desde a primeira medição: ${medDif(k, pts[0].v, u.v)}</small>` : ""}`)
+    + (ds.length > 1 ? card("Comparar", `<div class="par2">${esc1("medDe", de, "De")}${esc1("medAte", ate, "Até")}</div><table class="cmp"><thead><tr><th scope="col">Medida</th><th scope="col">De</th><th scope="col">Até</th><th scope="col">Mudou</th></tr></thead><tbody>${MED.filter(([q]) => md[de][q] != null || md[ate][q] != null).map(([q, n, un]) => `<tr><th scope="row">${n}${un ? ` <small>${un}</small>` : ""}</th><td>${md[de][q] == null ? "–" : medV(q, md[de][q], 0)}</td><td>${md[ate][q] == null ? "–" : medV(q, md[ate][q], 0)}</td><td><b>${medDif(q, md[de][q], md[ate][q]).replace(/ .*/, "")}</b></td></tr>`).join("")}</tbody></table>`) : "")
+    + card("Medições", ds.slice().reverse().map((d) => `<button class="cat" data-a="medida" data-id="${d}"><b>${comAno(d)}</b><span class="num">${md[d].peso != null ? medV("peso", md[d].peso) : ""}</span><small>${[MED.filter(([q]) => q !== "peso" && md[d][q] != null).slice(0, 2).map(([q, n]) => `${n} ${medV(q, md[d][q])}`).join(", "), esc(md[d].nota)].filter(Boolean).join(". ")}</small></button>`).join(""));
 };
 T.estudos = () => {
   const l = lista("estudos").sort((a, b) => (a.feito >= a.total) - (b.feito >= b.total)), t = abertas((x) => x.area === "estudos");
@@ -419,6 +444,24 @@ const formSono = (ds) => {
   const s = m("sono"), x = s[ds] || {}, p = s[Object.keys(s).sort().pop()] || {};
   abrir(ds === hoje() ? "Esta noite" : `Noite até ${quando(ds)}`, campo("Dormi às", "dormiu", x.dormiu || p.dormiu || "23:00", "time", "", "meio") + campo("Acordei às", "acordou", x.acordou || p.acordou || "07:00", "time", "", "meio") + chips("Qualidade, de 1 (ruim) a 5 (ótima)", "q", [1, 2, 3, 4, 5].map((n) => [n, n]), x.q || 3) + texto("Como você acordou (opcional)", "nota", x.nota), (d) => { if (!d.dormiu || !d.acordou || d.dormiu === d.acordou) return "Confira os dois horários."; const igual = x.auto && d.dormiu === x.dormiu && d.acordou === x.acordou; item("sono", ds, { dormiu: d.dormiu, acordou: d.acordou, q: +d.q, nota: d.nota.trim(), ...(igual ? {} : { min: null, auto: null }) }); }, { extra: s[ds] ? exc("sono", ds) : "" });
 };
+const formMedida = (id) => {
+  const md = m("medidas"), x = md[id] || {}, mostra = (v) => (v == null ? "" : v.toLocaleString("pt-BR", { maximumFractionDigits: 2, useGrouping: false }));
+  abrir(id ? "Editar medição" : "Nova medição", campo("Data", "data", id || hoje(), "date", `max="${hoje()}"`) + '<p><small>Preencha só o que o seu exame ou balança mostrar.</small></p>'
+    + MED.map(([k, n, u]) => campo(n + (u ? ` (${u})` : ""), k, mostra(x[k]), "text", 'inputmode="decimal"', "meio")).join("") + texto("Observação (opcional)", "nota", x.nota, 'placeholder="Em jejum, de manhã, na academia…"'), (d) => {
+    if (!d.data) return "Escolha a data.";
+    if (d.data > hoje()) return "A data ainda não chegou.";
+    if (d.data !== id && md[d.data]) return `Já existe uma medição em ${comAno(d.data)}. Abra essa medição para editar.`;
+    const v = { nota: d.nota.trim() }; let tem = 0;
+    for (const [k, n, , , mi, mx] of MED) {
+      if (!d[k].trim()) { if (x[k] != null && d.data === id) v[k] = null; continue; }
+      const q = R.lerValor(d[k]); if (q < mi || q > mx) return `Confira o valor de ${n.toLowerCase().replace("imc", "IMC")}.`;
+      v[k] = q; tem++;
+    }
+    if (!tem) return "Preencha pelo menos uma medida.";
+    plano({ medidas: { [d.data]: v, ...(id && id !== d.data ? { [id]: null } : {}) } });
+    S.medDe = S.medAte = "";
+  }, { foco: id ? "" : "peso", extra: exc("medidas", id) });
+};
 const formRelogio = () => {
   if (!S.plano) return;
   let k = S.plano.chaveSono;
@@ -491,6 +534,8 @@ const Q = {
   foiEste: (d) => plano({ treinoQual: { [d.ds]: null }, ...(d.id ? { treinos: { [d.id]: { feitos: { [d.ds]: true } } } } : {}) }),
   relogio: formRelogio,
   copiar: (d, el) => navigator.clipboard.writeText(d.v).then(() => { el.textContent = "Copiado"; }, () => { el.textContent = "Não copiou. Tente de novo."; }),
+  medida: (d) => formMedida(d.id || ""), medK: (d) => { S.medK = d.v; desenhar(); },
+  medPonto: (d, el) => { $("#medLe").innerHTML = `<b class="num">${esc(el.ariaLabel.split(" em ")[0])}</b> <span class="muted">em ${comAno(d.ds)}</span>`; app.querySelectorAll(".graf button").forEach((b) => b.classList.toggle("on", b === el)); },
   sono: (d) => formSono(d.ds), estudo: (d) => formEstudo(d.id || ""),
   avancar: (d) => { const x = m("estudos")[d.id]; abrir(x.nome, campo(`Quanto você fez agora, em ${esc(x.un)}`, "n", 1, "text", NUM), (f) => { const n = parseInt(f.n); if (!(n > 0)) return "Digite um número."; item("estudos", d.id, { feito: Math.min(x.total, x.feito + n) }); }, { foco: "n" }); },
   google: sincG,
@@ -505,6 +550,8 @@ const Q = {
 };
 document.addEventListener("click", (e) => { const b = e.target.closest("[data-a]"); if (b && !b.disabled) Q[b.dataset.a](b.dataset, b); });
 app.addEventListener("input", (e) => { if (e.target.id === "busca") { S.busca = e.target.value; desenhar(); } });
+app.addEventListener("change", (e) => { const k = e.target.dataset.med; if (k) { const o = $("[data-med=medDe]").value, u = $("[data-med=medAte]").value; S.medDe = o; S.medAte = u; desenhar(); } });
+for (const ev of ["pointerover", "focusin"]) app.addEventListener(ev, (e) => { const b = e.target.closest?.(".graf button"); if (b) Q.medPonto(b.dataset, b); });
 app.addEventListener("submit", (e) => {
   e.preventDefault(); const i = e.target.elements.t, t = i.value.trim(); if (!t) return; i.value = "";
   if (e.target.dataset.f === "compra") item("compras", R.novoId(), { t, ok: false });
