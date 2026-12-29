@@ -1,4 +1,4 @@
-// Conversa com o Firebase. O orçamento e os lançamentos ficam em financeiro/dados (o mesmo do Meu Financeiro);
+// Conversa com o Firebase. O orçamento e os lançamentos ficam em financeiro/dados;
 // todo o resto do planejamento fica em financeiro/planejamento.
 const V = "https://www.gstatic.com/firebasejs/10.12.0/";
 const [{ initializeApp }, A, F] = await Promise.all([import(V + "firebase-app.js"), import(V + "firebase-auth.js"), import(V + "firebase-firestore.js")]);
@@ -41,11 +41,6 @@ export const ENDERECO = `https://firestore.googleapis.com/v1/projects/${app.opti
 const preparar = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) =>
   [k, v === null ? F.deleteField() : v && typeof v === "object" && !Array.isArray(v) ? preparar(v) : v]));
 export const gravarPlano = (mudanca) => F.setDoc(PLANO, preparar(mudanca), { merge: true });
-// Só os campos editados do orçamento: nada mais do dashboard é tocado
-export const gravarOrc = (mud) => {
-  const [p, ...r] = Object.entries(mud).map(([k, v]) => [new F.FieldPath("orcData", k), v]);
-  return p ? F.updateDoc(DADOS, ...p, ...r.flat()) : Promise.resolve();
-};
 export const lancar = (lista, item) => F.updateDoc(DADOS, { [lista]: F.arrayUnion(item) });
 export const tirar = (lista, item) => F.updateDoc(DADOS, { [lista]: F.arrayRemove(item) });
 // Autorização da agenda: vale por cerca de 1 hora
@@ -54,4 +49,21 @@ export const autorizarAgenda = async () => {
   p.addScope("https://www.googleapis.com/auth/calendar.events");
   p.setCustomParameters({ login_hint: auth.currentUser.email });
   return A.GoogleAuthProvider.credentialFromResult(await A.reauthenticateWithPopup(auth.currentUser, p)).accessToken;
+};
+// Leitura e gravação das telas do dinheiro (financeiro.jsx)
+export const fin = {
+  // Sempre da nuvem, nunca da cópia do aparelho. Antes, espera subir um gasto recém-lançado pelo app
+  ler: async () => {
+    await Promise.race([F.waitForPendingWrites(db), new Promise((r) => setTimeout(r, 5000))]);
+    const s = await F.getDocFromServer(DADOS);
+    return s.exists() ? s.data() : null;
+  },
+  // Lê o que está na nuvem e grava na mesma operação: ninguém grava por cima sem ver o que mudou
+  juntar: (f) => F.runTransaction(db, async (tx) => {
+    const s = await tx.get(DADOS), r = f(s.exists() ? s.data() : null);
+    if (r.gravar) tx.set(DADOS, r.dados);
+    return r.dados;
+  }),
+  // includeMetadataChanges: avisa também quando um gasto lançado neste aparelho acaba de chegar à nuvem
+  ouvir: (cb) => F.onSnapshot(DADOS, { includeMetadataChanges: true }, (s) => { if (s.exists() && !s.metadata.hasPendingWrites && !s.metadata.fromCache) cb(s.data()); }, () => {}),
 };

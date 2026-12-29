@@ -24,7 +24,7 @@ const CORES = ["#C4476E", "#3676B8", "#0A7C6A", "#C08A1C", "#6A5AAE", "#B85C38"]
 const COMODOS = ["Cozinha", "Quarto", "Banheiro", "Sala", "Lavanderia", "Área externa", "Geral"];
 
 // ── Estado ──
-const S = { user: undefined, fin: null, plano: null, erroFin: "", erroPlano: "", pend: {}, tab: "hoje", tela: "", id: "", dia: hoje(), visao: "semana", ciclo: R.ciclo(hoje()), casa: "casa", busca: "", ge: guarda.ler("agenda", null), token: null, sinc: false };
+const S = { user: undefined, fin: null, plano: null, erroFin: "", erroPlano: "", pend: {}, tab: "hoje", tela: "", id: "", dia: hoje(), visao: "semana", casa: "casa", busca: "", ge: guarda.ler("agenda", null), token: null, sinc: false, finPronto: false, erroTelas: false };
 let B, parar;
 const app = $("#app"), folha = $("#folha");
 const m = (k) => S.plano?.[k] || {};
@@ -114,7 +114,10 @@ T.hoje = () => {
   let din = "";
   if (S.fin) {
     const c = R.ciclo(h), r = R.resumo(S.fin, c), l = R.livre(r, R.saldo(S.fin)), ate = dataBr(R.fimCiclo(c));
-    din = card("Dinheiro do mês", r.despesa.prev ? `<p class="${l.livre < 0 ? "neg" : ""}"><b class="num" style="font-size:22px">${fmt(Math.abs(l.livre))}</b> ${l.livre < 0 ? `vai faltar até ${ate}` : "livre de verdade"}</p><small>${l.livre > 0 ? `Para gastos fora do plano, até ${ate}. ` : ""}${limite(r)}</small>` : vazio("Este mês ainda não tem previsto preenchido."), link("Ver orçamento", "tab", 'data-v="dinheiro"'));
+    const d = r.despesa, at = +h.slice(0, 4) * 12 + +h.slice(5, 7) - 1, ft = (S.fin.fatura || []).filter((e) => e.ano_fatura * 12 + e.mes_fatura === at).reduce((s, e) => s + Math.abs(e.valor), 0);
+    din = card("Financeiro do mês", (d.prev ? `<p class="${l.livre < 0 ? "neg" : ""}"><b class="num" style="font-size:26px">${fmt(Math.abs(l.livre))}</b> ${l.livre < 0 ? `vai faltar até ${ate}` : "livre de verdade"}</p><small>${l.livre > 0 ? `Para gastos fora do plano, até ${ate}. ` : ""}${limite(r)}.</small><div style="margin-top:10px">${barra(d.real / d.prev * 100, d.real > d.prev ? "bad" : "desp")}</div>` : '<p class="muted">Este mês ainda não tem previsto preenchido.</p>')
+      + `<div class="tres"><div><small>Gastou</small><b class="num">${fmt(d.real)}</b></div><div><small>Na conta</small><b class="num">${fmt(l.sal)}</b></div><div><small>Fatura de ${MESES[at % 12].slice(0, 3).toLowerCase()}</small><b class="num">${fmt(ft)}</b></div></div>`
+      + `<div class="acoes">${link(d.prev ? "Ver detalhes" : "Planejar o mês", "fin", d.prev ? 'data-v="inicio"' : 'data-v="mensal" data-x="planejar"')}${r.semCat ? link(`${r.semCat} sem categoria`, "fin", 'data-v="extrato" data-x="semcat"') : ""}</div>`);
   }
   return topo(D(h).toLocaleDateString("pt-BR", { weekday: "long" }).replace(/^./, (x) => x.toUpperCase()), D(h).toLocaleDateString("pt-BR", { day: "numeric", month: "long" }) + (tot ? `, ${fz} de ${tot} feitas` : "")) + semRegra()
     + (atr.length ? card(`Ficou para trás (${atr.length})`, atr.map((x) => linha(x, { data: 1 })).join(""), atr.some((x) => !R.repete(x.t)) ? link("Passar para hoje", "passar") : "") : "")
@@ -131,13 +134,14 @@ T.agenda = () => {
   const n = sem ? 7 : Math.ceil((R.dif(ini, mes1) + new Date(+S.dia.slice(0, 4), +S.dia.slice(5, 7), 0).getDate()) / 7) * 7;
   const dias = Array.from({ length: n }, (_, i) => mais(ini, i));
   const bloco = (d) => card(`${d === h ? "Hoje, " : ""}${esc(D(d).toLocaleDateString("pt-BR", { weekday: "long", day: "numeric" }))}`, doDiaTudo(d).map((x) => x.html).join("") || '<p class="muted">Livre</p>', link("Adicionar", "nova", `data-ds="${d}"`));
+  // No computador a semana vira sete colunas (.col); no celular segue em lista, a partir do dia escolhido
+  const coluna = (d) => `<section class="card col${d === h ? " hj" : ""}${d < S.dia ? " antes" : ""}"><div class="cab"><h2>${d === h ? "Hoje, " : ""}${esc(D(d).toLocaleDateString("pt-BR", { weekday: "long", day: "numeric" }))}</h2>${link("Adicionar", "nova", `data-ds="${d}"`)}</div><div class="cd" aria-hidden="true"><span>${DIAS[R.dow(d)]}</span><b>${+d.slice(8)}</b></div>${doDiaTudo(d).map((x) => x.html).join("") || '<p class="muted livre">Livre</p>'}<button class="cmais" data-a="nova" data-ds="${d}" aria-label="Adicionar em ${esc(D(d).toLocaleDateString("pt-BR", { weekday: "long", day: "numeric" }))}">${ic("mais", 18)}</button></section>`;
   const p = G.pendentes(S.plano || {});
-  return topo("Agenda") + semRegra()
+  return topo("Agenda") + semRegra() + '<div class="ag-l">'
     + `<div class="seg">${[["semana", "Semana"], ["mes", "Mês"]].map(([v, t]) => `<button data-a="visao" data-v="${v}" aria-pressed="${S.visao === v}">${t}</button>`).join("")}</div>`
-    + `<section class="card" style="padding:10px"><div class="passo"><button class="ic" data-a="anda" data-n="-1" aria-label="Anterior">${ic("esq")}</button><b>${MESES[+S.dia.slice(5, 7) - 1]} ${S.dia.slice(0, 4)}</b><button class="ic" data-a="anda" data-n="1" aria-label="Próximo">${ic("dir")}</button></div>
+    + `<section class="card" style="padding:10px"><div class="passo"><button class="ic" data-a="anda" data-n="-1" aria-label="Anterior">${ic("esq")}</button><b>${sem ? `<span class="so-larga">${dataBr(dias[0])} a ${dataBr(dias[6], { day: "numeric", month: "short", year: "numeric" })}</span>` : ""}<span class="${sem ? "so-estreita" : ""}">${MESES[+S.dia.slice(5, 7) - 1]} ${S.dia.slice(0, 4)}</span></b><button class="ic" data-a="anda" data-n="1" aria-label="Próximo">${ic("dir")}</button></div>
     <div class="sem">${[1, 2, 3, 4, 5, 6, 0].map((d) => `<span>${DIAS[d]}</span>`).join("")}${dias.map((d) => `<button data-a="dia" data-ds="${d}" class="${d === h ? "hoje" : ""}${!sem && d.slice(0, 7) !== S.dia.slice(0, 7) ? " fora" : ""}" aria-pressed="${d === S.dia}" aria-label="${esc(D(d).toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" }))}">${+d.slice(8)}${pts(d)}</button>`).join("")}</div>${S.dia !== h ? `<div style="text-align:center">${link("Voltar para hoje", "dia", `data-ds="${h}"`)}</div>` : ""}</section>`
-    + (sem ? dias.filter((d) => d >= S.dia) : [S.dia]).map(bloco).join("")
-    + card("Google Agenda", `<p class="muted">${S.ge ? `Atualizada ${esc(new Date(S.ge.em).toLocaleString("pt-BR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))}.` : "Conecte para ver seus compromissos do Google aqui e receber os avisos no iPhone."}${p ? ` ${p} ${p > 1 ? "alterações esperam" : "alteração espera"} para ir ao Google.` : ""}</p><div class="btns" style="margin-top:12px"><button class="btn fraco" data-a="google" ${S.sinc ? "disabled" : ""}>${S.sinc ? "Atualizando…" : S.ge ? "Atualizar agora" : "Conectar Google Agenda"}</button></div>`);
+    + '<div class="ag-g">' + card("Google Agenda", `<p class="muted">${S.ge ? `Atualizada ${esc(new Date(S.ge.em).toLocaleString("pt-BR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))}.` : "Conecte para ver seus compromissos do Google aqui e receber os avisos no iPhone."}${p ? ` ${p} ${p > 1 ? "alterações esperam" : "alteração espera"} para ir ao Google.` : ""}</p><div class="btns" style="margin-top:12px"><button class="btn fraco" data-a="google" ${S.sinc ? "disabled" : ""}>${S.sinc ? "Atualizando…" : S.ge ? "Atualizar agora" : "Conectar Google Agenda"}</button></div>`) + '</div></div><div class="ag-d">' + (sem ? dias.map(coluna) : [bloco(S.dia)]).join("") + "</div>";
 };
 T.habitos = () => {
   const h = hoje(), hs = lista("habitos").sort((a, b) => a.id.localeCompare(b.id));
@@ -147,33 +151,32 @@ T.habitos = () => {
     <div class="cab" style="margin:0"><small>${c.seguidos ? `${c.seguidos} ${c.seguidos > 1 ? "dias seguidos" : "dia seguido"}` : v ? "Comece hoje" : "Hoje é folga"}</small>${link("Ajustar", "verHabito", `data-id="${x.id}"`)}</div>${v ? `<button class="hab" style="width:100%;margin-top:6px" data-a="habito" data-id="${x.id}" data-ds="${h}" aria-pressed="${!!x.marcas?.[h]}"><i>${ic("ok", 14)}</i>${x.marcas?.[h] ? "Feito hoje" : "Marcar hoje"}</button>` : ""}</section>`;
   }).join("") || card("", vazio("Treino, água, leitura: crie um hábito e marque cada dia."))) + novoBt("Novo hábito", "novoHabito");
 };
-// O previsto do mês anterior que ainda está vazio neste
-const faltaCopiar = (c) => { const mud = {}, orc = S.fin.orcData || {}; for (const x of R.resumo(S.fin, R.outroCiclo(c, -1)).lista) for (const l of x.linhas) { const k = R.chave(c, x.id, l.id); if (l.prev && !orc[k]) mud[k] = l.prev; } return mud; };
-T.dinheiro = () => {
-  if (S.erroFin) return topo("Dinheiro") + `<p class="faixa ruim" role="alert">${S.erroFin === "permission-denied" ? "Esta conta não tem acesso aos dados." : "Não consegui carregar os dados. Confira a internet."}</p>`;
-  if (!S.fin) return topo("Dinheiro") + '<p class="muted">Carregando…</p>';
-  const c = S.ciclo, r = R.resumo(S.fin, c), h = hoje(), at = R.ciclo(h), pos = (c.ano - at.ano) * 12 + c.mi - at.mi, d = r.despesa, resta = d.prev - d.real, lv = pos === 0 && d.prev > 0 ? R.livre(r, R.saldo(S.fin)) : null;
-  const ant = R.outroCiclo(c, -1), copiar = Object.keys(faltaCopiar(c)).length > r.lista.flatMap((x) => x.linhas).filter((l) => l.prev).length, sobra = r.receita.prev - d.prev - r.invest.prev, passou = d.prev > 0 && resta < 0 && pos <= 0;
-  const umaCat = (x) => {
-    const f = x.prev - x.real, desp = x.tipo === "despesa", ruim = desp && x.prev && f < 0;
-    const txt = !x.prev ? "definir" : desp ? (ruim ? `passou ${fmt(-f)}` : `resta ${fmt(f)}`) : f > 0 ? `falta ${fmt(f)}` : "completo";
-    return `<button class="cat" data-a="orc" data-id="${esc(x.id)}"><b>${esc(x.nome)}</b><span class="num ${ruim ? "neg" : ""}">${txt}</span><small class="num">${fmt(x.real)}${x.prev ? ` de ${fmt(x.prev)}` : ""}</small>${x.prev ? barra(x.real / x.prev * 100, ruim ? "bad" : desp ? "desp" : x.tipo === "invest" ? "inv" : "rec") : ""}</button>`;
-  };
-  const grupo = (tipo, tit) => { const l = r.lista.filter((x) => x.tipo === tipo).sort((a, b) => Math.max(b.prev, b.real) - Math.max(a.prev, a.real)); return l.length ? card(tit, l.map(umaCat).join("")) : ""; };
-  const meus = ["extrato", "fatura"].flatMap((l) => (S.fin[l] || []).filter((e) => e.origem === "app").map((e) => ({ e, l }))).sort((a, b) => b.e.id - a.e.id).slice(0, 6);
-  const nome = (l, id) => (S.fin[l] || []).find((x) => x.id === id)?.nome || "";
-  return topo("Dinheiro")
-    + `<div class="passo"><button class="ic" data-a="mes" data-n="-1" aria-label="Mês anterior">${ic("esq")}</button><span style="text-align:center"><b>${MESES[c.mi]} ${c.ano}</b><br><small>${dataBr(R.iniCiclo(c))} a ${dataBr(R.fimCiclo(c))}</small></span><button class="ic" data-a="mes" data-n="1" aria-label="Próximo mês">${ic("dir")}</button></div>`
-    + `<section class="card">${lv ? `<p class="muted">${lv.livre < 0 ? "Vai faltar até o fim do mês" : "Livre de verdade"}</p><p class="grande num ${lv.livre < 0 ? "neg" : ""}">${fmt(Math.abs(lv.livre))}</p><small>${lv.livre > 0 ? "Para gastos fora do plano" : "Se tudo sair como planejado"}, até ${dataBr(R.fimCiclo(c))}</small>
-    <ul class="conta"><li><span>Na conta hoje</span><b class="num">${fmt(lv.sal)}</b></li>${lv.entrar.map((x) => `<li><span>${esc(x.nome)}, a receber</span><b class="num">+ ${fmt(x.v)}</b></li>`).join("")}${lv.sair.map((x) => `<li><span>${esc(x.nome)}, ainda vai sair</span><b class="num">− ${fmt(x.v)}</b></li>`).join("")}</ul>`
-      : `<p class="muted">${pos > 0 ? "Previsto para gastar" : passou ? "Passou do previsto" : d.prev ? "Sobrou do previsto" : "Gasto no mês"}</p><p class="grande num ${passou ? "neg" : ""}">${fmt(pos > 0 ? d.prev : d.prev ? Math.abs(resta) : d.real)}</p>`}${d.prev ? barra(d.real / d.prev * 100, passou ? "bad" : "desp") : ""}<small>Gastou ${fmt(d.real)}${d.prev ? ` de ${fmt(d.prev)}` : ", sem previsto preenchido"}${lv ? `. ${limite(r)}` : ""}</small>
-    <div class="tres"><div><small>Receitas</small><b class="num">${fmt(r.receita.prev)}</b></div><div><small>Investir</small><b class="num">${fmt(r.invest.prev)}</b></div><div><small>Sobra prevista</small><b class="num ${sobra < 0 ? "neg" : ""}">${fmt(sobra)}</b></div></div></section>`
-    + `<button class="btn cheio" data-a="gasto">${ic("mais", 18)}Lançar gasto ou entrada</button>`
-    + (copiar ? `<div class="faixa"><span>Falta preencher ${MESES[c.mi].toLowerCase()}.</span>${link(`Copiar de ${MESES[ant.mi].toLowerCase()}`, "copiarOrc")}</div>` : "")
-    + (r.semCat ? `<p class="faixa">${r.semCat} ${r.semCat > 1 ? "lançamentos sem categoria não entraram" : "lançamento sem categoria não entrou"} nesta conta.</p>` : "")
-    + grupo("despesa", "Gastos") + grupo("invest", "Investimentos") + grupo("receita", "Receitas")
-    + (meus.length ? card("Lançados por aqui", meus.map(({ e, l }) => `<div class="linha"><div class="tx" style="padding-left:8px"><b>${esc(e.descricao)}</b><small><span>${dataBr(e.data)}</span><span>${esc(l === "fatura" ? nome("cartoes", e.cartaoId) : nome("bancos", e.bancoId))}</span></small></div><span class="num ${e.valor > 0 ? "pos" : ""}">${fmt(Math.abs(e.valor))}</span><button class="ic" data-a="tirar" data-l="${l}" data-id="${e.id}" aria-label="Excluir ${esc(e.descricao)}">${ic("x", 18)}</button></div>`).join("") + "<small>Se depois você importar o extrato do banco, apague daqui o que vier repetido.</small>") : "");
+// As telas do dinheiro (financeiro.jsx) ficam em uma área isolada da página e continuam abertas ao trocar de aba
+const FIN = $("#fin");
+const script = (o) => new Promise((ok, no) => { const s = Object.assign(document.createElement("script"), o); if (o.src) { s.onload = ok; s.onerror = () => { s.remove(); no(new Error("Falhou: " + o.src)); }; } document.head.append(s); if (!o.src) ok(); });
+const buscar = async (u) => { const r = await fetch(u); if (!r.ok) throw new Error(`${u}: ${r.status}`); return r.text(); };
+const CDN = "https://cdnjs.cloudflare.com/ajax/libs/";
+// Traduzir o JSX é pesado: o resultado fica guardado no aparelho até o arquivo mudar
+const traduzir = async (jsx) => {
+  let h = 5381; for (let i = 0; i < jsx.length; i++) h = (Math.imul(h, 33) ^ jsx.charCodeAt(i)) >>> 0;
+  const k = `financeiro-${h}-${jsx.length}.js`, c = window.caches && await caches.open("financeiro-pronto").catch(() => null), tem = c && await c.match(k);
+  if (tem) return tem.text();
+  if (!window.Babel) await script({ src: CDN + "babel-standalone/7.23.2/babel.min.js" });
+  const js = window.Babel.transform(jsx, { presets: ["react"] }).code;
+  if (c) try { for (const x of await c.keys()) await c.delete(x); await c.put(k, new Response(js)); } catch {}
+  return js;
 };
+const abrirFin = () => (abrirFin.p ||= (async () => {
+  const [css, jsx] = await Promise.all([buscar("financeiro.css"), buscar("financeiro.jsx")]);
+  if (!window.React) await script({ src: CDN + "react/18.2.0/umd/react.production.min.js" });
+  if (!window.ReactDOM) await script({ src: CDN + "react-dom/18.2.0/umd/react-dom.production.min.js" });
+  const js = await traduzir(jsx), sr = FIN.shadowRoot || FIN.attachShadow({ mode: "open" });
+  sr.innerHTML = `<style>${css}</style><div></div>`;
+  Object.assign(window, { _finRaiz: sr.lastChild, _finUser: S.user, _fbLoad: B.fin.ler, _fbSync: B.fin.juntar, _fbWatch: B.fin.ouvir, _fbSair: () => Q.sair(), _fbReady: true });
+  await script({ textContent: `(()=>{${js}\n})()` });
+  S.finPronto = true; desenhar();
+})().catch((e) => { console.error(e); abrirFin.p = null; S.erroTelas = true; desenhar(); }));
+T.dinheiro = () => S.finPronto ? "" : topo("Financeiro") + (S.erroTelas ? '<p class="faixa ruim" role="alert">Não consegui abrir as telas do financeiro. Confira a internet.</p><button class="btn" data-a="tab" data-v="dinheiro">Tentar de novo</button>' : '<p class="muted">Abrindo suas contas…</p>');
 T.areas = () => {
   if (S.tela) return T[S.tela]();
   const n = (x, s, p) => (x ? `${x} ${x > 1 ? p : s}` : ""), h = hoje(), s7 = R.segunda(h);
@@ -247,16 +250,20 @@ T.estudos = () => {
     + (t.length ? card("Na agenda", t.map((x) => linha(x, { data: 1, area: false })).join("")) : "") + (l.length ? "" : card("", vazio("Cadastre um curso, livro ou idioma e acompanhe quanto já andou."))) + novoBt("Novo estudo", "estudo");
 };
 
-const TABS = [["hoje", "Hoje"], ["agenda", "Agenda"], ["habitos", "Hábitos"], ["dinheiro", "Dinheiro"], ["areas", "Áreas"]];
+const TABS = [["hoje", "Hoje"], ["agenda", "Agenda"], ["habitos", "Hábitos"], ["dinheiro", "Financeiro"], ["areas", "Áreas"]];
 const desenhar = () => {
   if (S.user === undefined) return;
+  const din = S.tab === "dinheiro";
+  FIN.hidden = !(S.user && din && S.finPronto);
+  if (S.user && din && !S.finPronto && !S.erroTelas) abrirFin();
   if (!S.user) { app.innerHTML = `<div class="centro"><img src="icone-180.png" alt=""/><h1>Meu Plano</h1><p class="muted">Agenda, hábitos, metas e orçamento no mesmo lugar.</p><button class="btn" data-a="entrar">Entrar com Google</button><p class="erro" role="alert">${esc(S.erroLogin)}</p></div>`; return; }
   const f = document.activeElement, fid = app.contains(f) && f.id, pos = fid && f.selectionStart, val = fid && f.value;
-  app.innerHTML = `<main>${!S.plano && !S.erroPlano ? '<p class="muted">Carregando seu planejamento…</p>' : T[S.tab]()}</main>${S.tab === "dinheiro" ? "" : `<button class="mais" data-a="menu" aria-label="Adicionar">${ic("mais", 26)}</button>`}<nav aria-label="Telas">${TABS.map(([v, t]) => `<button data-a="tab" data-v="${v}" ${S.tab === v ? 'aria-current="page"' : ""}>${ic(v)}${t}</button>`).join("")}</nav>`;
+  const larga = ["hoje", "habitos"].includes(S.tab) || (S.tab === "areas" && !S.tela);
+  app.innerHTML = `<main class="${larga ? "larga" : S.tab === "agenda" ? `agenda ${S.visao}` : ""}" ${FIN.hidden ? "" : "hidden"}>${!S.plano && !S.erroPlano && !din ? '<p class="muted">Carregando seu planejamento…</p>' : T[S.tab]()}</main><button class="mais" data-a="menu" aria-label="Adicionar">${ic("mais", 26)}</button><nav aria-label="Telas"><div class="marca"><img src="icone-180.png" alt=""/>Meu Plano</div>${TABS.map(([v, t]) => `<button data-a="tab" data-v="${v}" ${S.tab === v ? 'aria-current="page"' : ""}>${ic(v)}${t}</button>`).join("")}</nav>`;
   const n = fid && document.getElementById(fid);
   if (n) { n.value = val; n.focus({ preventScroll: true }); try { n.setSelectionRange(pos, pos); } catch {} }
 };
-const ir = (o) => { Object.assign(S, o); desenhar(); scrollTo(0, 0); };
+const ir = (o) => { Object.assign(S, o); try { history.replaceState(null, "", location.pathname + location.search + (S.tab === "hoje" ? "" : "#" + S.tab)); } catch {} desenhar(); scrollTo(0, 0); };
 
 // ── Formulários ──
 const campo = (t, n, v = "", tipo = "text", at = "", cls = "") => `<label class="campo ${cls}">${t}<input type="${tipo}" name="${n}" value="${esc(v)}" autocomplete="off" ${at}/></label>`;
@@ -307,9 +314,9 @@ const formTarefa = (id, t = {}, ds = "", notaId = "") => {
     }, { foco: id ? "" : "titulo", extra: id ? `<button type="button" class="btn ruim" data-a="apagarTarefa" data-id="${id}" data-ds="${ds}">Excluir</button>` : "" });
 };
 const formGasto = () => {
-  const f = S.fin; if (!f) return avisar("Os dados do dashboard ainda não carregaram.");
+  const f = S.fin; if (!f) return avisar("Os dados do financeiro ainda não carregaram.");
   const bancos = f.bancos || [], cartoes = f.cartoes || [];
-  if (!bancos.length && !cartoes.length) return avisar("Cadastre uma conta ou cartão no Meu Financeiro primeiro.");
+  if (!bancos.length && !cartoes.length) return avisar("Cadastre uma conta ou cartão na área Financeiro primeiro.");
   const cats = (tp) => [["", "Escolher"], ...(f.categorias || []).filter((c) => c.tipo === tp).flatMap((c) => [[c.id + "|", c.nome], ...(c.subcategorias || []).map((s) => [c.id + "|" + s.id, `${c.nome}: ${s.nome}`])])];
   const h = hoje(), a = +h.slice(0, 4) * 12 + +h.slice(5, 7) - 1, ult = guarda.ler("origem", "");
   const orig = [...bancos.map((b) => ["b:" + b.id, b.nome]), ...cartoes.map((c) => ["c:" + c.id, `${c.nome} (cartão)`])];
@@ -329,11 +336,6 @@ const formGasto = () => {
       gravar(B.lancar(l, it));
       avisar(`${fmt(v)} em ${desc}`, "Desfazer", () => gravar(B.tirar(l, it)));
     }, { foco: "valor", botao: "Lançar" });
-};
-const formOrc = (cid) => {
-  const c = S.ciclo, x = R.resumo(S.fin, c).lista.find((y) => y.id === cid); if (!x) return;
-  abrir(x.nome, `<p class="muted">Previsto de ${MESES[c.mi].toLowerCase()} de ${c.ano}</p>` + x.linhas.map((l, i) => `<label class="orc"><span><b>${esc(l.nome)}</b><br><small class="num">${x.tipo === "despesa" ? "gastou" : x.tipo === "invest" ? "investiu" : "recebeu"} ${fmt(l.real)}</small></span><input name="v${i}" inputmode="decimal" placeholder="0,00" autocomplete="off" value="${num(l.prev)}" aria-label="Previsto de ${esc(l.nome)}"/></label>`).join(""),
-    (d) => { const mud = {}; x.linhas.forEach((l, i) => { const v = R.lerValor(d["v" + i]); if (v !== l.prev) mud[R.chave(c, cid, l.id)] = v; }); if (Object.keys(mud).length) gravar(B.gravarOrc(mud)); });
 };
 const formHabito = (id) => {
   const h = m("habitos")[id] || {}, hj = hoje();
@@ -397,7 +399,7 @@ const formConferir = (l, c) => {
         aviso ||= !!av;
       } else {
         const v = R.lerValor(d["v" + i]), o = d["o" + i], [cid, sid] = d["c" + i].split("|"), fat = +d.fat;
-        if (!v) return `Digite o valor de "${t}".`; if (!d["d" + i]) return `Escolha a data de "${t}".`; if (!o) return "Cadastre uma conta ou cartão no Meu Financeiro primeiro.";
+        if (!v) return `Digite o valor de "${t}".`; if (!d["d" + i]) return `Escolha a data de "${t}".`; if (!o) return "Cadastre uma conta ou cartão na área Financeiro primeiro.";
         const base = { id: Date.now() + Math.random(), data: d["d" + i], descricao: t, valor: x.tipo === "gasto" ? -v : v, categoriaId: cid || "", subcategoriaId: sid || "", origem: "app" };
         lanc.push(o[0] === "c" ? ["fatura", { ...base, cartaoId: o.slice(2), mes_fatura: fat % 12, ano_fatura: Math.floor(fat / 12) }] : ["extrato", { ...base, bancoId: o.slice(2), transferenciaParaId: "" }]);
       }
@@ -445,13 +447,13 @@ const enviarG = () => { if (S.token?.ate > Date.now()) sincG(); else avisar("Fal
 
 // ── Ações ──
 const Q = {
-  tab: (d) => ir({ tab: d.v, tela: "", id: "", ...(d.v === "agenda" ? { dia: hoje() } : {}), ...(d.v === "dinheiro" ? { ciclo: R.ciclo(hoje()) } : {}) }),
+  tab: (d) => ir({ tab: d.v, tela: "", id: "", ...(d.v === "agenda" ? { dia: hoje() } : {}), erroTelas: false }),
+  fin: (d) => { if (S.finPronto) window._finIr(d.v, d.x); else window._finTela = { v: d.v, x: d.x }; Q.tab({ v: "dinheiro" }); },
   tela: (d) => ir({ tab: "areas", tela: d.v, id: "" }),
   voltar: () => ir(S.id ? { id: "" } : { tela: "" }),
   fechar,
   visao: (d) => { S.visao = d.v; desenhar(); }, dia: (d) => { S.dia = d.ds; desenhar(); },
   anda: (d) => { if (S.visao === "semana") S.dia = R.segunda(mais(S.dia, 7 * d.n)); else { const x = D(S.dia.slice(0, 8) + "01"); x.setMonth(x.getMonth() + +d.n); S.dia = R.iso(x); } desenhar(); },
-  mes: (d) => { S.ciclo = R.outroCiclo(S.ciclo, +d.n); desenhar(); },
   casaVer: (d) => { S.casa = d.v; desenhar(); },
   ia: formIA, chaveIA: formChave, semChave: () => { localStorage.removeItem("plano_ia"); fechar(); avisar("Chave removida deste aparelho."); },
   menu: () => { const a = S.tab === "areas" && AREAS[S.tela] ? S.tela : ""; abrir("Adicionar", `<div class="opc">${[["tarefa", "Tarefa", "nova", `data-area="${a}" data-ds="${S.tab === "agenda" ? S.dia : hoje()}"`], ["dinheiro", "Gasto", "gasto", ""], ["notas", "Nota", "nota", ""], ["compras", "Compra", "irCompras", ""], ["ia", "Organizar com IA", "ia", "class=\"largo\""]].map(([i, t, f, d]) => `<button type="button" data-a="${f}" ${d}>${ic(i, 26)}${t}</button>`).join("")}</div>`); },
@@ -478,9 +480,7 @@ const Q = {
   novoHabito: () => formHabito(""), verHabito: (d) => formHabito(d.id),
   habito: (d) => item("habitos", d.id, { marcas: { [d.ds]: !m("habitos")[d.id].marcas?.[d.ds] } }),
   habitoDia: (d, el) => { const h = m("habitos")[d.id], on = !h.marcas?.[d.ds]; el.setAttribute("aria-pressed", on); item("habitos", d.id, { marcas: { [d.ds]: on }, ...(on && d.ds < h.criado ? { criado: d.ds } : {}) }); },
-  gasto: formGasto, orc: (d) => formOrc(d.id),
-  copiarOrc: () => { const mud = faltaCopiar(S.ciclo); gravar(B.gravarOrc(mud)); avisar("Previsto copiado.", "Desfazer", () => gravar(B.gravarOrc(Object.fromEntries(Object.keys(mud).map((k) => [k, 0]))))); },
-  tirar: (d) => { const e = S.fin[d.l].find((x) => String(x.id) === d.id); gravar(B.tirar(d.l, e)); avisar("Lançamento excluído.", "Desfazer", () => gravar(B.lancar(d.l, e))); },
+  gasto: formGasto,
   novaMeta: () => formMeta(""), editMeta: () => formMeta(S.id), abrirMeta: (d) => ir({ id: d.id }), metaFeita: () => item("metas", S.id, { feita: !m("metas")[S.id].feita }),
   comprei: (d) => item("compras", d.id, { ok: !m("compras")[d.id].ok }), apagarCompra: (d) => Q.apagar({ k: "compras", id: d.id }),
   limparCompras: () => { const v = Object.fromEntries(Object.entries(m("compras")).filter(([, x]) => x.ok)); plano({ compras: Object.fromEntries(Object.keys(v).map((k) => [k, null])) }); avisar("Comprados removidos.", "Desfazer", () => plano({ compras: v })); },
@@ -496,6 +496,7 @@ const Q = {
   google: sincG,
   entrar: () => { S.erroLogin = ""; B.entrar().catch((e) => { if (/popup-closed|cancelled-popup/.test(e.code)) return; S.erroLogin = { "auth/popup-blocked": "A janela de login foi bloqueada. Toque de novo.", "auth/network-request-failed": "Sem conexão. Confira a internet.", "auth/unauthorized-domain": "Este endereço não está autorizado no Firebase." }[e.code] || `Não foi possível entrar (${e.code || "erro"}).`; desenhar(); }); },
   sair: async () => {
+    if (window._finSalvar && !(await window._finSalvar())) return;
     if ((S.pend.fin || S.pend.plano) && !confirm("Há alterações que ainda não foram para a nuvem e serão perdidas. Sair mesmo assim?")) return;
     parar?.(); parar = null; Object.keys(localStorage).filter((k) => k.startsWith("plano_")).forEach((k) => localStorage.removeItem(k));
     await B.sair(); location.reload();
@@ -511,8 +512,9 @@ app.addEventListener("submit", (e) => {
 });
 
 // ── Início ──
+if (TABS.some(([v]) => "#" + v === location.hash)) S.tab = location.hash.slice(1);
 let dia = hoje();
-document.addEventListener("visibilitychange", () => { if (!document.hidden && dia !== hoje()) { dia = hoje(); S.dia = dia; S.ciclo = R.ciclo(dia); desenhar(); } });
+document.addEventListener("visibilitychange", () => { if (!document.hidden && dia !== hoje()) { dia = hoje(); S.dia = dia; desenhar(); } });
 addEventListener("online", desenhar); addEventListener("offline", desenhar);
 if ("serviceWorker" in navigator && !DEMO) navigator.serviceWorker.register("sw.js").catch(() => {});
 try {
